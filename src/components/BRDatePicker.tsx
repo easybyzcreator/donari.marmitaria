@@ -93,8 +93,14 @@ export default function BRDatePicker({
           setViewDate(new Date(y, m, 1));
         }
       }
+    } else if (!displayValue && effectiveMinDate) {
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      if (effectiveMinDate.getTime() > todayStart.getTime()) {
+        setViewDate(new Date(effectiveMinDate.getFullYear(), effectiveMinDate.getMonth(), 1));
+      }
     }
-  }, [displayValue]);
+  }, [displayValue, effectiveMinDate]);
 
   // Current calendar viewing month and year
   const [viewDate, setViewDate] = useState<Date>(() => {
@@ -107,6 +113,13 @@ export default function BRDatePicker({
         if (!isNaN(d) && !isNaN(m) && !isNaN(y) && y > 1900 && y < 2100) {
           return new Date(y, m, d);
         }
+      }
+    }
+    if (effectiveMinDate) {
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      if (effectiveMinDate.getTime() > todayStart.getTime()) {
+        return new Date(effectiveMinDate.getFullYear(), effectiveMinDate.getMonth(), 1);
       }
     }
     return new Date();
@@ -277,11 +290,27 @@ export default function BRDatePicker({
   const handleTodayClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     const now = new Date();
-    const todayStr = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
-    setViewDate(new Date(now.getFullYear(), now.getMonth(), 1));
-    emitBRDate(todayStr);
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const targetDate = (effectiveMinDate && effectiveMinDate.getTime() > todayStart.getTime())
+      ? effectiveMinDate
+      : todayStart;
+    const targetStr = `${String(targetDate.getDate()).padStart(2, '0')}/${String(targetDate.getMonth() + 1).padStart(2, '0')}/${targetDate.getFullYear()}`;
+    setViewDate(new Date(targetDate.getFullYear(), targetDate.getMonth(), 1));
+    emitBRDate(targetStr);
     setIsOpen(false);
   };
+
+  const isTypedBeforeMin = React.useMemo(() => {
+    if (!effectiveMinDate || !localText || localText.length !== 10) return false;
+    const parts = localText.split('/');
+    if (parts.length !== 3) return false;
+    const d = parseInt(parts[0], 10);
+    const m = parseInt(parts[1], 10) - 1;
+    const y = parseInt(parts[2], 10);
+    if (isNaN(d) || isNaN(m) || isNaN(y)) return false;
+    const typed = new Date(y, m, d);
+    return typed.getTime() < effectiveMinDate.getTime();
+  }, [effectiveMinDate, localText]);
 
   return (
     <div ref={containerRef} className="relative w-full" id={id}>
@@ -421,6 +450,12 @@ export default function BRDatePicker({
             </button>
           </div>
         </div>
+      )}
+
+      {isTypedBeforeMin && effectiveMinDate && (
+        <p className="mt-1.5 text-[11px] font-bold text-red-600">
+          Data indisponível. Selecione a partir de {`${String(effectiveMinDate.getDate()).padStart(2, '0')}/${String(effectiveMinDate.getMonth() + 1).padStart(2, '0')}/${effectiveMinDate.getFullYear()}`}.
+        </p>
       )}
     </div>
   );

@@ -15,7 +15,7 @@ import {
   DollarSign, Coins, ChevronDown, ChevronUp, Users, Download, Truck, Search, Info, Table,
   ChevronLeft, ChevronRight, Clock, LayoutGrid, CalendarDays, Check, ShoppingBag, User, Mail, MapPin, FileText,
   ExternalLink, Utensils, RefreshCw, HelpCircle, Leaf, Code, ToggleLeft, ToggleRight,
-  PlusCircle
+  PlusCircle, Megaphone
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn, cleanFirestoreData } from '../lib/utils';
@@ -1069,13 +1069,18 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
         setTimeout(() => reject(new Error('Timeout')), 10000)
       );
       
-      const updatedSettings = {
+      const updatedSettings = cleanFirestoreData({
         ...settings,
         whatsappNumber: formatBRPhone(settings.whatsappNumber || ''),
         whatsappCountryCode: '+55',
         language: 'pt' as const,
-        currency: 'BRL' as const
-      };
+        currency: 'BRL' as const,
+        specialNoticeEnabled: Boolean(settings.specialNoticeEnabled),
+        specialNoticeBadge: settings.specialNoticeBadge || '',
+        specialNoticeTitle: settings.specialNoticeTitle || '',
+        specialNoticeText: settings.specialNoticeText || '',
+        minDeliveryDate: settings.minDeliveryDate || ''
+      });
       
       await Promise.race([
         setDoc(doc(db, 'configuracoes', 'geral'), updatedSettings),
@@ -1090,6 +1095,17 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
       toast.error('Erro ao salvar configurações. Verifique sua conexão ou o tamanho das imagens.');
     } finally {
       setTimeout(() => setIsSaving(false), 500);
+    }
+  };
+
+  const handleToggleSpecialNotice = async (checked: boolean) => {
+    setSettings(prev => ({ ...prev, specialNoticeEnabled: checked }));
+    try {
+      await setDoc(doc(db, 'configuracoes', 'geral'), { specialNoticeEnabled: checked }, { merge: true });
+      toast.success(`Box de Aviso ${checked ? 'ativado' : 'desativado'} no link do cliente!`);
+    } catch (err) {
+      console.error('Erro ao atualizar aviso:', err);
+      toast.error('Erro ao sincronizar aviso com o cardápio.');
     }
   };
 
@@ -5498,6 +5514,151 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                     />
                   </div>
                 </div>
+              </div>
+
+              {/* AVISO DE DESTAQUE / FÉRIAS & BLOQUEIO DE DATAS */}
+              <div className="bg-white rounded-3xl p-6 sm:p-7 border border-amber-200 shadow-sm space-y-5 text-gray-900">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2.5 rounded-2xl bg-amber-100 text-amber-800 border border-amber-200 shadow-2xs shrink-0">
+                      <Megaphone size={22} className="stroke-[2.2]" />
+                    </div>
+                    <div>
+                      <h4 className="font-serif font-bold text-lg text-gray-900">Box de Aviso no Cardápio &amp; Bloqueio de Datas</h4>
+                      <p className="text-xs text-gray-500">
+                        Ideal para férias, recessos ou avisos importantes. Aparece em um box branco em destaque logo abaixo do nome da marca e no checkout.
+                      </p>
+                    </div>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0 self-start sm:self-center">
+                    <input
+                      type="checkbox"
+                      className="sr-only peer"
+                      checked={settings?.specialNoticeEnabled === true}
+                      onChange={e => handleToggleSpecialNotice(e.target.checked)}
+                    />
+                    <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600"></div>
+                    <span className={cn(
+                      "ml-2 text-xs font-extrabold uppercase",
+                      settings?.specialNoticeEnabled === true ? "text-emerald-700" : "text-gray-500"
+                    )}>
+                      {settings?.specialNoticeEnabled === true ? 'Ativo no cardápio' : 'Desativado'}
+                    </span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold uppercase tracking-wider text-gray-700">
+                      Etiqueta / Selo (Opcional)
+                    </label>
+                    <input
+                      type="text"
+                      className="w-full p-3 rounded-xl border border-gray-300 text-sm bg-white text-gray-900 font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-700"
+                      value={settings?.specialNoticeBadge || ''}
+                      onChange={e => setSettings({ ...settings, specialNoticeBadge: e.target.value })}
+                      placeholder="Ex: AVISO IMPORTANTE ou FÉRIAS"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-bold uppercase tracking-wider text-gray-700 flex items-center gap-1.5">
+                      <Calendar size={13} className="text-amber-700" />
+                      Entregas / Retiradas só a partir de (Opcional)
+                    </label>
+                    <BRDatePicker
+                      placeholder="DD/MM/AAAA (sem bloqueio)"
+                      value={settings?.minDeliveryDate || ''}
+                      onChange={val => setSettings({ ...settings, minDeliveryDate: val })}
+                      disablePast={true}
+                      minDate={new Date()}
+                    />
+                    <p className="text-[11px] text-gray-500">
+                      Se preenchido, o cliente não poderá escolher datas anteriores no calendário do carrinho.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-gray-700">
+                    Título do Aviso
+                  </label>
+                  <input
+                    type="text"
+                    className="w-full p-3 rounded-xl border border-gray-300 text-sm bg-white text-gray-900 font-bold focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-700"
+                    value={settings?.specialNoticeTitle || ''}
+                    onChange={e => setSettings({ ...settings, specialNoticeTitle: e.target.value })}
+                    placeholder="Ex: Estaremos em recesso — pedidos abertos para entrega na volta!"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold uppercase tracking-wider text-gray-700">
+                    Texto do Aviso
+                  </label>
+                  <textarea
+                    rows={3}
+                    className="w-full p-3.5 rounded-2xl border border-gray-300 text-sm bg-white text-gray-900 font-medium leading-relaxed focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-700"
+                    value={settings?.specialNoticeText || ''}
+                    onChange={e => setSettings({ ...settings, specialNoticeText: e.target.value })}
+                    placeholder="Ex: Você pode fazer seu pedido normalmente pelo cardápio! Estaremos em férias e todas as entregas e retiradas serão retomadas a partir do dia combinado."
+                  />
+                </div>
+
+                {/* Prévia ao vivo do Box Branco */}
+                {(settings?.specialNoticeBadge || settings?.specialNoticeTitle || settings?.specialNoticeText || settings?.minDeliveryDate) && (
+                  <div className="p-4 bg-gray-100/80 rounded-2xl border border-gray-200 space-y-2">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-gray-500 block">
+                      Prévia do Box Branco no link do cliente:
+                    </span>
+                    <div className="bg-white rounded-3xl p-4 sm:p-5 shadow-md border border-gray-200 flex items-start gap-3.5">
+                      <div
+                        className="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 shadow-sm"
+                        style={{
+                          backgroundColor: settings?.primaryColor || '#865d39',
+                          color: getContrastText(settings?.primaryColor || '#865d39')
+                        }}
+                      >
+                        <Megaphone size={20} className="stroke-[2.2]" />
+                      </div>
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        {settings?.specialNoticeBadge && (
+                          <span
+                            className="inline-flex items-center gap-1 px-3 py-0.5 rounded-full text-[10px] font-sans font-extrabold uppercase tracking-wider shadow-xs"
+                            style={{
+                              backgroundColor: settings?.primaryColor || '#865d39',
+                              color: getContrastText(settings?.primaryColor || '#865d39')
+                            }}
+                          >
+                            ✦ {settings.specialNoticeBadge}
+                          </span>
+                        )}
+                        {settings?.specialNoticeTitle && (
+                          <h5
+                            className="font-serif font-extrabold italic tracking-tight text-lg sm:text-xl leading-snug"
+                            style={{ color: getColorWithLegibility(settings?.primaryColor, '#865d39') }}
+                          >
+                            {settings.specialNoticeTitle}
+                          </h5>
+                        )}
+                        {settings?.specialNoticeText && (
+                          <p className="text-xs font-sans text-gray-600 font-medium whitespace-pre-line leading-relaxed">
+                            {settings.specialNoticeText}
+                          </p>
+                        )}
+                        {settings?.minDeliveryDate && settings.minDeliveryDate.length === 10 && (
+                          <p className="text-[11px] font-sans font-bold text-gray-700 pt-1 flex items-center gap-1.5">
+                            <Calendar size={12} style={{ color: getColorWithLegibility(settings?.primaryColor, '#865d39') }} />
+                            <span>Entregas e retiradas a partir de {settings.minDeliveryDate}</span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <p className="text-[11px] text-amber-800 font-semibold">
+                  Lembre-se de clicar em <strong>&quot;Salvar Alterações&quot;</strong> após preencher ou alterar os textos e a data mínima.
+                </p>
               </div>
 
               {/* CONFIGURAÇÃO DA MENSAGEM DE ANIVERSÁRIO (WHATSAPP) */}

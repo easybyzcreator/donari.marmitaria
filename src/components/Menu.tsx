@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { db } from '../firebase';
 import { collection, onSnapshot, addDoc, updateDoc, serverTimestamp, doc, query, orderBy } from 'firebase/firestore';
 import { Product, Order, Settings, Category, CartItem, Side, ProductSize, ImageGallery } from '../types';
-import { Plus, Minus, ShoppingBag, X, MessageCircle, MessageSquare, Check, Calendar, Building2, User, Phone, MapPin, RefreshCw, ChevronDown, Snowflake, Flame, Utensils, Apple, Sparkles, Info, AlertCircle, CheckCircle2, Clock, Ban, HelpCircle, Leaf, Search } from 'lucide-react';
+import { Plus, Minus, ShoppingBag, X, MessageCircle, MessageSquare, Check, Calendar, Building2, User, Phone, MapPin, RefreshCw, ChevronDown, Snowflake, Flame, Utensils, Apple, Sparkles, Info, AlertCircle, CheckCircle2, Clock, Ban, HelpCircle, Leaf, Search, Megaphone } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
 import { toast } from 'sonner';
@@ -215,6 +215,52 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
   };
   const t = translations['pt'];
   const currencySymbol = settings.currency === 'USD' ? '$ ' : 'R$ ';
+
+  const parseMenuDateBR = (str?: string): Date | null => {
+    if (!str || typeof str !== 'string') return null;
+    const clean = str.trim();
+    if (!clean) return null;
+    if (clean.includes('-')) {
+      const parts = clean.split('-');
+      if (parts.length === 3 && parts[0].length === 4) {
+        const y = parseInt(parts[0], 10);
+        const m = parseInt(parts[1], 10) - 1;
+        const d = parseInt(parts[2], 10);
+        if (!isNaN(d) && !isNaN(m) && !isNaN(y) && y >= 1900) {
+          const dt = new Date(y, m, d);
+          dt.setHours(0, 0, 0, 0);
+          return dt;
+        }
+      }
+    }
+    if (clean.includes('/')) {
+      const parts = clean.split('/');
+      if (parts.length === 3) {
+        const d = parseInt(parts[0], 10);
+        const m = parseInt(parts[1], 10) - 1;
+        const y = parseInt(parts[2], 10);
+        if (!isNaN(d) && !isNaN(m) && !isNaN(y) && m >= 0 && m <= 11 && d >= 1 && d <= 31 && y >= 1900) {
+          const dt = new Date(y, m, d);
+          dt.setHours(0, 0, 0, 0);
+          return dt;
+        }
+      }
+    }
+    return null;
+  };
+
+  const todayMidnight = new Date();
+  todayMidnight.setHours(0, 0, 0, 0);
+  const configuredMinDate = parseMenuDateBR(settings.minDeliveryDate);
+  const effectiveMinDeliveryDate = (configuredMinDate && configuredMinDate.getTime() > todayMidnight.getTime())
+    ? configuredMinDate
+    : todayMidnight;
+  const hasFutureMinDeliveryDate = Boolean(configuredMinDate && configuredMinDate.getTime() > todayMidnight.getTime());
+  const minDeliveryDateDisplayBR = `${String(effectiveMinDeliveryDate.getDate()).padStart(2, '0')}/${String(effectiveMinDeliveryDate.getMonth() + 1).padStart(2, '0')}/${effectiveMinDeliveryDate.getFullYear()}`;
+  const shouldShowSpecialNoticeBox = Boolean(
+    settings.specialNoticeEnabled &&
+    (settings.specialNoticeBadge?.trim() || settings.specialNoticeTitle?.trim() || settings.specialNoticeText?.trim() || hasFutureMinDeliveryDate)
+  );
 
   const renderTitle = (title: string) => {
     if (title && title.toLowerCase() === 'escola de gastronomia e negócios') {
@@ -1234,6 +1280,14 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
       return;
     }
 
+    if (formData.scheduledDate) {
+      const chosenDate = parseMenuDateBR(formData.scheduledDate);
+      if (chosenDate && chosenDate.getTime() < effectiveMinDeliveryDate.getTime()) {
+        toast.error(`Por favor, selecione uma data a partir de ${minDeliveryDateDisplayBR}.`);
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     try {
       const hasConsultItems = cart.some(item => {
@@ -1508,6 +1562,12 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
 
     if (!b2bName.trim() || !b2bResponsibleName.trim() || !b2bPhone.trim() || !b2bAddress.trim() || !b2bZipCode.trim() || !b2bCity.trim() || !b2bDate) {
       toast.error('Por favor, preencha todos os campos obrigatórios!');
+      return;
+    }
+
+    const chosenB2bDate = parseMenuDateBR(b2bDate);
+    if (chosenB2bDate && chosenB2bDate.getTime() < effectiveMinDeliveryDate.getTime()) {
+      toast.error(`Por favor, selecione uma data de entrega a partir de ${minDeliveryDateDisplayBR}.`);
       return;
     }
 
@@ -1895,9 +1955,59 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
         </div>
       </div>
 
-      <h1 className="text-3xl font-serif font-extrabold italic mb-10 text-center tracking-tight" style={{ color: settings.primaryColor }}>
+      <h1 className="text-3xl font-serif font-extrabold italic mb-6 text-center tracking-tight" style={{ color: settings.primaryColor }}>
         {renderTitle(settings.introTitle || settings.brandName || 'Escola de gastronomia e negócios')}
       </h1>
+
+      {shouldShowSpecialNoticeBox && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="w-full max-w-md mx-auto mb-6 bg-white rounded-3xl p-5 sm:p-6 shadow-xl border border-white flex items-start gap-4 text-left"
+        >
+          <div
+            className="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 mt-0.5 shadow-sm"
+            style={{
+              backgroundColor: settings.primaryColor || '#865d39',
+              color: getContrastText(settings.primaryColor || '#865d39')
+            }}
+          >
+            <Megaphone size={22} className="stroke-[2.2]" />
+          </div>
+          <div className="space-y-1.5 min-w-0 flex-1">
+            {settings.specialNoticeBadge?.trim() && (
+              <span
+                className="inline-flex items-center gap-1 px-3 py-0.5 rounded-full text-[10px] font-sans font-extrabold uppercase tracking-wider shadow-xs"
+                style={{
+                  backgroundColor: settings.primaryColor || '#865d39',
+                  color: getContrastText(settings.primaryColor || '#865d39')
+                }}
+              >
+                ✦ {settings.specialNoticeBadge.trim()}
+              </span>
+            )}
+            {settings.specialNoticeTitle?.trim() && (
+              <h2
+                className="text-lg sm:text-xl font-serif font-extrabold italic tracking-tight leading-snug"
+                style={{ color: getColorWithLegibility(settings.primaryColor, '#865d39') }}
+              >
+                {settings.specialNoticeTitle.trim()}
+              </h2>
+            )}
+            {settings.specialNoticeText?.trim() && (
+              <p className="text-xs sm:text-sm font-sans text-gray-600 font-medium leading-relaxed whitespace-pre-line">
+                {settings.specialNoticeText.trim()}
+              </p>
+            )}
+            {hasFutureMinDeliveryDate && (
+              <p className="text-[11px] font-sans font-bold text-gray-800 pt-1 flex items-center gap-1.5">
+                <Calendar size={13} style={{ color: getColorWithLegibility(settings.primaryColor, '#865d39') }} />
+                <span>Entregas e retiradas a partir de {minDeliveryDateDisplayBR}</span>
+              </p>
+            )}
+          </div>
+        </motion.div>
+      )}
 
       {(() => {
         const text = settings.catalog1Slogan || settings.catalog1Desc || settings.slogan || 'O sabor que você merece, a um clique de distância.';
@@ -3050,7 +3160,20 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
                           </div>
                         </div>
 
-                        <div className="space-y-1">
+                        <div className="space-y-1.5">
+                          {(shouldShowSpecialNoticeBox || hasFutureMinDeliveryDate) && (
+                            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 font-semibold flex items-start gap-2">
+                              <AlertCircle size={14} className="text-amber-700 shrink-0 mt-0.5" />
+                              <div className="space-y-0.5">
+                                {settings.specialNoticeTitle?.trim() && (
+                                  <p className="font-extrabold">{settings.specialNoticeTitle.trim()}</p>
+                                )}
+                                {hasFutureMinDeliveryDate && (
+                                  <p>Entregas disponíveis a partir de <strong>{minDeliveryDateDisplayBR}</strong>.</p>
+                                )}
+                              </div>
+                            </div>
+                          )}
                           <label className="text-xs font-bold uppercase text-black">Data Prevista de Entrega (DD/MM/AAAA) *</label>
                           <BRDatePicker
                             placeholder="DD/MM/AAAA"
@@ -3058,7 +3181,7 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
                             onChange={(val) => setB2bDate(val)}
                             primaryColor={settings.primaryColor}
                             disablePast={true}
-                            minDate={new Date()}
+                            minDate={effectiveMinDeliveryDate}
                           />
                         </div>
                       </div>
@@ -3278,7 +3401,25 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
                       </div>
 
                       {/* Data de Entrega / Retirada com Calendário */}
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
+                        {(shouldShowSpecialNoticeBox || hasFutureMinDeliveryDate) && (
+                          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex items-start gap-2 shadow-2xs">
+                            <Megaphone size={15} className="text-amber-700 shrink-0 mt-0.5" />
+                            <div className="space-y-0.5 leading-snug">
+                              {settings.specialNoticeTitle?.trim() && (
+                                <p className="font-extrabold">{settings.specialNoticeTitle.trim()}</p>
+                              )}
+                              {!settings.specialNoticeTitle?.trim() && settings.specialNoticeText?.trim() && (
+                                <p className="font-semibold line-clamp-2">{settings.specialNoticeText.trim()}</p>
+                              )}
+                              {hasFutureMinDeliveryDate && (
+                                <p className="font-semibold text-amber-900">
+                                  Agendamentos disponíveis a partir de <strong>{minDeliveryDateDisplayBR}</strong>.
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        )}
                         <label className="text-xs font-bold uppercase text-black flex items-center justify-between">
                           <span>
                             {formData.deliveryOption === 'pickup'
@@ -3292,7 +3433,7 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
                           onChange={(val) => setFormData({ ...formData, scheduledDate: val })}
                           primaryColor={settings.primaryColor}
                           disablePast={true}
-                          minDate={new Date()}
+                          minDate={effectiveMinDeliveryDate}
                         />
                       </div>
                       
@@ -6374,7 +6515,20 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
                   </div>
 
                   {/* Delivery Calendar (Data de entrega) */}
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
+                    {(shouldShowSpecialNoticeBox || hasFutureMinDeliveryDate) && (
+                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 font-semibold flex items-start gap-2">
+                        <AlertCircle size={14} className="text-amber-700 shrink-0 mt-0.5" />
+                        <div className="space-y-0.5">
+                          {settings.specialNoticeTitle?.trim() && (
+                            <p className="font-extrabold">{settings.specialNoticeTitle.trim()}</p>
+                          )}
+                          {hasFutureMinDeliveryDate && (
+                            <p>Entregas disponíveis a partir de <strong>{minDeliveryDateDisplayBR}</strong>.</p>
+                          )}
+                        </div>
+                      </div>
+                    )}
                     <label className="text-[10px] font-extrabold uppercase tracking-wider text-black flex items-center gap-1.5">
                       <Calendar size={12} className="text-[#865d39]" /> 
                       Data Agendada de Entrega (DD/MM/AAAA) *
@@ -6385,7 +6539,7 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
                       onChange={(val) => setB2bDate(val)}
                       primaryColor={settings.primaryColor || '#865d39'}
                       disablePast={true}
-                      minDate={new Date()}
+                      minDate={effectiveMinDeliveryDate}
                     />
                   </div>
 
@@ -6502,6 +6656,11 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
                         // Submit via WhatsApp
                         if (!b2bName.trim() || !b2bResponsibleName.trim() || !b2bPhone.trim() || !b2bAddress.trim() || !b2bDate) {
                            toast.error('Por favor, preencha todos os campos obrigatórios (*).');
+                           return;
+                        }
+                        const chosenWholesaleDate = parseMenuDateBR(b2bDate);
+                        if (chosenWholesaleDate && chosenWholesaleDate.getTime() < effectiveMinDeliveryDate.getTime()) {
+                           toast.error(`Por favor, selecione uma data de entrega a partir de ${minDeliveryDateDisplayBR}.`);
                            return;
                         }
                         if (pqCoquetel === 0 && pqMedio === 0 && pqPremium === 0) {

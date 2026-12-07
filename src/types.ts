@@ -205,6 +205,12 @@ export interface Settings {
   showStorageInstructionsButton?: boolean;
   storageInstructionsImageUrl?: string;
   showDietEventsButton?: boolean;
+  // Special notice banner (vacation / schedule notice) & checkout date lock
+  specialNoticeEnabled?: boolean;
+  specialNoticeBadge?: string;
+  specialNoticeTitle?: string;
+  specialNoticeText?: string;
+  minDeliveryDate?: string;
   // Intro screen settings
   introEnabled?: boolean;
   introTitle?: string;

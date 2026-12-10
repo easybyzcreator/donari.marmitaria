@@ -437,9 +437,20 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
   const [checkoutStep, setCheckoutStep] = useState<'summary' | 'form' | 'channels' | 'b2b_channels'>('summary');
   const [hasRedirected, setHasRedirected] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [activeStandardOrderId, setActiveStandardOrderId] = useState<string | null>(null);
+  const [activeB2bOrderId, setActiveB2bOrderId] = useState<string | null>(null);
+  const [deductedStandardStock, setDeductedStandardStock] = useState<Record<string, number>>({});
   const [selectedProductForDetails, setSelectedProductForDetails] = useState<Product | null>(null);
   const [b2bSuccessUrls, setB2bSuccessUrls] = useState<{ whatsapp: string } | null>(null);
   const [standardSuccessUrls, setStandardSuccessUrls] = useState<{ whatsapp: string } | null>(null);
+
+  useEffect(() => {
+    if (cart.length === 0) {
+      setActiveStandardOrderId(null);
+      setActiveB2bOrderId(null);
+      setDeductedStandardStock({});
+    }
+  }, [cart.length]);
   const [galleries, setGalleries] = useState<ImageGallery[]>([]);
   const [selectedStyleNumber, setSelectedStyleNumber] = useState<number | null>(null);
   const [customItemQuantity, setCustomItemQuantity] = useState<number>(1);
@@ -1373,7 +1384,24 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
       };
 
       console.log('Finalizando pedido...', orderData);
-      await addDoc(collection(db, 'pedidos'), orderData);
+      let isUpdatingExistingOrder = false;
+      if (activeStandardOrderId) {
+        const { createdAt: _ignoreCreatedAt, deliveryStatus: _ignoreDeliveryStatus, paymentStatus: _ignorePaymentStatus, ...mutableOrderData } = orderData;
+        try {
+          await updateDoc(doc(db, 'pedidos', activeStandardOrderId), mutableOrderData);
+          isUpdatingExistingOrder = true;
+        } catch (updateErr: any) {
+          if (updateErr?.code === 'not-found') {
+            const createdRef = await addDoc(collection(db, 'pedidos'), orderData);
+            setActiveStandardOrderId(createdRef.id);
+          } else {
+            throw updateErr;
+          }
+        }
+      } else {
+        const createdRef = await addDoc(collection(db, 'pedidos'), orderData);
+        setActiveStandardOrderId(createdRef.id);
+      }
 
       try {
         localStorage.setItem('customer_profile_save', JSON.stringify({
@@ -1393,7 +1421,7 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
         console.warn('Não foi possível salvar dados do cliente localmente:', storageErr);
       }
       
-      // Automatic stock deduction for items with trackStock enabled (including dishes chosen inside combos)
+      // Automatic stock deduction for items with trackStock enabled (applying only delta when updating an existing order)
       const stockDeductions: Record<string, number> = {};
       for (const item of cart) {
         // Direct product
@@ -1406,11 +1434,19 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
         }
       }
 
-      for (const [prodId, qtyToDeduct] of Object.entries(stockDeductions)) {
+      const prevDeducted = isUpdatingExistingOrder ? deductedStandardStock : {};
+      const affectedProductIds = new Set([
+        ...Object.keys(stockDeductions),
+        ...Object.keys(prevDeducted)
+      ]);
+
+      for (const prodId of affectedProductIds) {
+        const delta = (stockDeductions[prodId] || 0) - (prevDeducted[prodId] || 0);
+        if (delta === 0) continue;
         const prod = products.find(p => p.id === prodId);
         if (prod && prod.trackStock && typeof prod.stock === 'number') {
           try {
-            const nextStock = Math.max(0, prod.stock - qtyToDeduct);
+            const nextStock = Math.max(0, prod.stock - delta);
             await updateDoc(doc(db, 'produtos', prod.id), { stock: nextStock });
             prod.stock = nextStock;
           } catch (stockErr) {
@@ -1418,6 +1454,7 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
           }
         }
       }
+      setDeductedStandardStock(stockDeductions);
       
       const now = new Date();
       const timeStr = now.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
@@ -1517,7 +1554,11 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
       setStandardSuccessUrls({ whatsapp: whatsappUrl });
       setCheckoutStep('channels');
       setHasRedirected(false);
-      toast.success('Pedido salvo! Selecione a forma de envio abaixo.');
+      toast.success(
+        isUpdatingExistingOrder
+          ? 'Pedido atualizado! Selecione a forma de envio abaixo.'
+          : 'Pedido salvo! Selecione a forma de envio abaixo.'
+      );
     } catch (error) {
       console.error("Erro ao salvar pedido:", error);
       toast.error('Erro ao finalizar pedido. Por favor, tente novamente.');
@@ -1528,6 +1569,8 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
 
   const handleCompleteStandardOrder = () => {
     setCart([]);
+    setActiveStandardOrderId(null);
+    setDeductedStandardStock({});
     setIsModalOpen(false);
     setCheckoutStep('summary');
     setStandardSuccessUrls(null);
@@ -1541,6 +1584,7 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
 
   const handleCompleteB2bOrder = () => {
     setCart([]);
+    setActiveB2bOrderId(null);
     setIsModalOpen(false);
     setCheckoutStep('summary');
     setB2bSuccessUrls(null);
@@ -1548,6 +1592,7 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
 
    const handleFinalizarB2b = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     
     if (cart.length === 0) {
       toast.error('Seu carrinho está vazio!');
@@ -1636,9 +1681,27 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
       b2bCity: b2bCity
     };
 
+    setIsSubmitting(true);
     try {
       console.log('Sending corporate B2B order request...', b2bOrderObj);
-      await addDoc(collection(db, 'pedidos'), b2bOrderObj);
+      let isUpdatingB2b = false;
+      if (activeB2bOrderId) {
+        const { createdAt: _ignoreCreatedAt, deliveryStatus: _ignoreDeliveryStatus, paymentStatus: _ignorePaymentStatus, ...mutableB2bData } = b2bOrderObj;
+        try {
+          await updateDoc(doc(db, 'pedidos', activeB2bOrderId), mutableB2bData);
+          isUpdatingB2b = true;
+        } catch (updateErr: any) {
+          if (updateErr?.code === 'not-found') {
+            const createdRef = await addDoc(collection(db, 'pedidos'), b2bOrderObj);
+            setActiveB2bOrderId(createdRef.id);
+          } else {
+            throw updateErr;
+          }
+        }
+      } else {
+        const createdRef = await addDoc(collection(db, 'pedidos'), b2bOrderObj);
+        setActiveB2bOrderId(createdRef.id);
+      }
       
       // Persist client details in localStorage so it autofills on subsequent visits!
       localStorage.setItem('b2b_profile_save', JSON.stringify({
@@ -1692,10 +1755,16 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
       setB2bSuccessUrls({ whatsapp: whatsappUrl });
       setCheckoutStep('b2b_channels');
       setHasRedirected(false);
-      toast.success('Pedido corporativo salvo! Escolha a forma de envio abaixo.');
+      toast.success(
+        isUpdatingB2b
+          ? 'Pedido corporativo atualizado! Escolha a forma de envio abaixo.'
+          : 'Pedido corporativo salvo! Escolha a forma de envio abaixo.'
+      );
     } catch (error) {
       console.error('Erro ao salvar pedido corporativo:', error);
       toast.error('Falha ao enviar pedido corporativo. Por favor, tente novamente.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -3209,10 +3278,11 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
                         </button>
                         <button 
                           type="submit"
-                          className="flex-grow py-4 rounded-xl font-bold text-lg shadow-xl transition-transform active:scale-95 cursor-pointer font-serif border-0"
+                          disabled={isSubmitting}
+                          className={`flex-grow py-4 rounded-xl font-bold text-lg shadow-xl transition-transform active:scale-95 cursor-pointer font-serif border-0 ${isSubmitting ? 'opacity-50 cursor-not-allowed' : ''}`}
                           style={{ backgroundColor: settings.primaryColor || '#865d39', color: getContrastText(settings.primaryColor || '#865d39') }}
                         >
-                          Enviar Pedido Corporativo
+                          {isSubmitting ? 'Processando...' : 'Enviar Pedido Corporativo'}
                         </button>
                       </div>
                     </form>

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { cn } from '../lib/utils';
+import { cn, getBrazilTodayDate, getBrazilNowDate } from '../lib/utils';
 
 interface BRDatePickerProps {
   value: string; // "DD/MM/AAAA" or "AAAA-MM-DD" or empty
@@ -65,14 +65,13 @@ export default function BRDatePicker({
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Effective minimum date: if disablePast is true and no minDate provided, use start of today
+  // Effective minimum date: if disablePast is true and no minDate provided, use start of today (Brazil)
   const effectiveMinDate = React.useMemo(() => {
     if (minDate) {
       return new Date(minDate.getFullYear(), minDate.getMonth(), minDate.getDate());
     }
     if (disablePast) {
-      const now = new Date();
-      return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      return getBrazilTodayDate();
     }
     return undefined;
   }, [minDate, disablePast]);
@@ -94,8 +93,7 @@ export default function BRDatePicker({
         }
       }
     } else if (!displayValue && effectiveMinDate) {
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
+      const todayStart = getBrazilTodayDate();
       if (effectiveMinDate.getTime() > todayStart.getTime()) {
         setViewDate(new Date(effectiveMinDate.getFullYear(), effectiveMinDate.getMonth(), 1));
       }
@@ -116,13 +114,12 @@ export default function BRDatePicker({
       }
     }
     if (effectiveMinDate) {
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
+      const todayStart = getBrazilTodayDate();
       if (effectiveMinDate.getTime() > todayStart.getTime()) {
         return new Date(effectiveMinDate.getFullYear(), effectiveMinDate.getMonth(), 1);
       }
     }
-    return new Date();
+    return getBrazilNowDate();
   });
 
   // Close calendar popover on outside click
@@ -208,7 +205,7 @@ export default function BRDatePicker({
       isDisabled: boolean;
     }> = [];
 
-    const today = new Date();
+    const today = getBrazilTodayDate();
     const todayStrBR = `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`;
 
     // Prev month days
@@ -289,8 +286,7 @@ export default function BRDatePicker({
 
   const handleTodayClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const todayStart = getBrazilTodayDate();
     const targetDate = (effectiveMinDate && effectiveMinDate.getTime() > todayStart.getTime())
       ? effectiveMinDate
       : todayStart;

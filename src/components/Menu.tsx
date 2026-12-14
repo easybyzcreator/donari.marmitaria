@@ -4,7 +4,7 @@ import { collection, onSnapshot, addDoc, updateDoc, serverTimestamp, doc, query,
 import { Product, Order, Settings, Category, CartItem, Side, ProductSize, ImageGallery } from '../types';
 import { Plus, Minus, ShoppingBag, X, MessageCircle, MessageSquare, Check, Calendar, Building2, User, Phone, MapPin, RefreshCw, ChevronDown, Snowflake, Flame, Utensils, Apple, Sparkles, Info, AlertCircle, CheckCircle2, Clock, Ban, HelpCircle, Leaf, Search, Megaphone } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { cn } from '../lib/utils';
+import { cn, getBrazilTodayDate } from '../lib/utils';
 import { toast } from 'sonner';
 import BRDatePicker from './BRDatePicker';
 import { initialProducts, initialCategories } from '../data/defaultCatalog';
@@ -249,8 +249,7 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
     return null;
   };
 
-  const todayMidnight = new Date();
-  todayMidnight.setHours(0, 0, 0, 0);
+  const todayMidnight = getBrazilTodayDate();
   const configuredMinDate = parseMenuDateBR(settings.minDeliveryDate);
   const effectiveMinDeliveryDate = (configuredMinDate && configuredMinDate.getTime() > todayMidnight.getTime())
     ? configuredMinDate
@@ -1384,15 +1383,62 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
       };
 
       console.log('Finalizando pedido...', orderData);
+      const RECENT_STANDARD_ORDER_KEY = 'donari_recent_standard_order';
+      const RECENT_ORDER_TTL_MS = 30 * 60 * 1000;
+      const standardFingerprint = JSON.stringify({
+        phone: formData.telefone.replace(/\D/g, ''),
+        scheduledDate: formattedDateOnly,
+        deliveryOption: formData.deliveryOption || 'delivery',
+        total: Number(finalTotalWithTax.toFixed(2)),
+        items: cart
+          .map(item => ({
+            productId: item.productId,
+            quantity: item.quantity,
+            size: item.selectedSize?.name || '',
+            mealOptions: item.mealOptions || null,
+            cakeOptions: item.cakeOptions || null,
+            sandwichOptions: item.sandwichOptions || null,
+            comboOptions: item.comboOptions || null
+          }))
+          .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+      });
+
+      let targetOrderId = activeStandardOrderId;
+      let baselineDeductedStock = deductedStandardStock;
+
+      if (!targetOrderId) {
+        try {
+          const savedRaw = localStorage.getItem(RECENT_STANDARD_ORDER_KEY);
+          if (savedRaw) {
+            const saved = JSON.parse(savedRaw);
+            if (
+              saved &&
+              typeof saved.orderId === 'string' &&
+              typeof saved.timestamp === 'number' &&
+              Date.now() - saved.timestamp < RECENT_ORDER_TTL_MS &&
+              saved.fingerprint === standardFingerprint
+            ) {
+              targetOrderId = saved.orderId;
+              baselineDeductedStock = saved.deductedStock || {};
+            }
+          }
+        } catch (storageReadErr) {
+          console.warn('Erro ao verificar pedido recente no navegador:', storageReadErr);
+        }
+      }
+
       let isUpdatingExistingOrder = false;
-      if (activeStandardOrderId) {
+      if (targetOrderId) {
         const { createdAt: _ignoreCreatedAt, deliveryStatus: _ignoreDeliveryStatus, paymentStatus: _ignorePaymentStatus, ...mutableOrderData } = orderData;
         try {
-          await updateDoc(doc(db, 'pedidos', activeStandardOrderId), mutableOrderData);
+          await updateDoc(doc(db, 'pedidos', targetOrderId), mutableOrderData);
+          setActiveStandardOrderId(targetOrderId);
           isUpdatingExistingOrder = true;
         } catch (updateErr: any) {
           if (updateErr?.code === 'not-found') {
             const createdRef = await addDoc(collection(db, 'pedidos'), orderData);
+            targetOrderId = createdRef.id;
+            baselineDeductedStock = {};
             setActiveStandardOrderId(createdRef.id);
           } else {
             throw updateErr;
@@ -1400,6 +1446,7 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
         }
       } else {
         const createdRef = await addDoc(collection(db, 'pedidos'), orderData);
+        targetOrderId = createdRef.id;
         setActiveStandardOrderId(createdRef.id);
       }
 
@@ -1434,7 +1481,7 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
         }
       }
 
-      const prevDeducted = isUpdatingExistingOrder ? deductedStandardStock : {};
+      const prevDeducted = isUpdatingExistingOrder ? baselineDeductedStock : {};
       const affectedProductIds = new Set([
         ...Object.keys(stockDeductions),
         ...Object.keys(prevDeducted)
@@ -1455,6 +1502,19 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
         }
       }
       setDeductedStandardStock(stockDeductions);
+
+      if (targetOrderId) {
+        try {
+          localStorage.setItem(RECENT_STANDARD_ORDER_KEY, JSON.stringify({
+            orderId: targetOrderId,
+            fingerprint: standardFingerprint,
+            deductedStock: stockDeductions,
+            timestamp: Date.now()
+          }));
+        } catch (storageWriteErr) {
+          console.warn('Não foi possível guardar referência do pedido recente:', storageWriteErr);
+        }
+      }
       
       const now = new Date();
       const timeStr = now.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
@@ -1568,6 +1628,9 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
   };
 
   const handleCompleteStandardOrder = () => {
+    try {
+      localStorage.removeItem('donari_recent_standard_order');
+    } catch {}
     setCart([]);
     setActiveStandardOrderId(null);
     setDeductedStandardStock({});
@@ -1583,6 +1646,9 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
   };
 
   const handleCompleteB2bOrder = () => {
+    try {
+      localStorage.removeItem('donari_recent_b2b_order');
+    } catch {}
     setCart([]);
     setActiveB2bOrderId(null);
     setIsModalOpen(false);
@@ -1684,15 +1750,57 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
     setIsSubmitting(true);
     try {
       console.log('Sending corporate B2B order request...', b2bOrderObj);
+      const RECENT_B2B_ORDER_KEY = 'donari_recent_b2b_order';
+      const RECENT_ORDER_TTL_MS = 30 * 60 * 1000;
+      const b2bFingerprint = JSON.stringify({
+        phone: b2bPhone.replace(/\D/g, ''),
+        name: b2bName.trim().toLowerCase(),
+        scheduledDate: b2bOrderObj.scheduledDate,
+        frequency: b2bFrequency,
+        items: cart
+          .map(item => ({
+            productId: item.productId,
+            quantity: item.quantity,
+            size: item.selectedSize?.name || '',
+            cakeOptions: item.cakeOptions || null,
+            sandwichOptions: item.sandwichOptions || null,
+            comboOptions: item.comboOptions || null
+          }))
+          .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+      });
+
+      let targetB2bOrderId = activeB2bOrderId;
+      if (!targetB2bOrderId) {
+        try {
+          const savedRaw = localStorage.getItem(RECENT_B2B_ORDER_KEY);
+          if (savedRaw) {
+            const saved = JSON.parse(savedRaw);
+            if (
+              saved &&
+              typeof saved.orderId === 'string' &&
+              typeof saved.timestamp === 'number' &&
+              Date.now() - saved.timestamp < RECENT_ORDER_TTL_MS &&
+              saved.fingerprint === b2bFingerprint
+            ) {
+              targetB2bOrderId = saved.orderId;
+            }
+          }
+        } catch (storageReadErr) {
+          console.warn('Erro ao verificar pedido corporativo recente:', storageReadErr);
+        }
+      }
+
       let isUpdatingB2b = false;
-      if (activeB2bOrderId) {
+      if (targetB2bOrderId) {
         const { createdAt: _ignoreCreatedAt, deliveryStatus: _ignoreDeliveryStatus, paymentStatus: _ignorePaymentStatus, ...mutableB2bData } = b2bOrderObj;
         try {
-          await updateDoc(doc(db, 'pedidos', activeB2bOrderId), mutableB2bData);
+          await updateDoc(doc(db, 'pedidos', targetB2bOrderId), mutableB2bData);
+          setActiveB2bOrderId(targetB2bOrderId);
           isUpdatingB2b = true;
         } catch (updateErr: any) {
           if (updateErr?.code === 'not-found') {
             const createdRef = await addDoc(collection(db, 'pedidos'), b2bOrderObj);
+            targetB2bOrderId = createdRef.id;
             setActiveB2bOrderId(createdRef.id);
           } else {
             throw updateErr;
@@ -1700,7 +1808,20 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
         }
       } else {
         const createdRef = await addDoc(collection(db, 'pedidos'), b2bOrderObj);
+        targetB2bOrderId = createdRef.id;
         setActiveB2bOrderId(createdRef.id);
+      }
+
+      if (targetB2bOrderId) {
+        try {
+          localStorage.setItem(RECENT_B2B_ORDER_KEY, JSON.stringify({
+            orderId: targetB2bOrderId,
+            fingerprint: b2bFingerprint,
+            timestamp: Date.now()
+          }));
+        } catch (storageWriteErr) {
+          console.warn('Não foi possível guardar referência do pedido corporativo recente:', storageWriteErr);
+        }
       }
       
       // Persist client details in localStorage so it autofills on subsequent visits!

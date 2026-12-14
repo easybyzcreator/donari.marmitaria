@@ -18,7 +18,15 @@ import {
   PlusCircle, Megaphone
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { cn, cleanFirestoreData } from '../lib/utils';
+import {
+  cn,
+  cleanFirestoreData,
+  getBrazilTodayDate,
+  getBrazilNowDate,
+  formatBrazilDateTime,
+  formatBrazilDate,
+  formatBrazilTime
+} from '../lib/utils';
 import { toast } from 'sonner';
 import Footer from './Footer';
 import BRDatePicker from './BRDatePicker';
@@ -167,9 +175,7 @@ const getCreatedAtDate = (createdAt: any): Date | null => {
     if (!isNaN(parsed.getTime())) dObj = parsed;
   }
   if (dObj && !isNaN(dObj.getTime())) {
-    const normalized = new Date(dObj.getFullYear(), dObj.getMonth(), dObj.getDate());
-    normalized.setHours(0, 0, 0, 0);
-    return normalized;
+    return getBrazilTodayDate(dObj);
   }
   return null;
 };
@@ -209,17 +215,17 @@ const getOrderEffectiveDate = (order: Order): Date | null => {
 const formatOrderFullDate = (val: any): string => {
   if (!val) return 'Data não informada';
   if (typeof val.toDate === 'function') {
-    return val.toDate().toLocaleString('pt-BR');
+    return formatBrazilDateTime(val.toDate());
   }
   if (val.seconds) {
-    return new Date(val.seconds * 1000).toLocaleString('pt-BR');
+    return formatBrazilDateTime(new Date(val.seconds * 1000));
   }
   if (val instanceof Date) {
-    return isNaN(val.getTime()) ? 'Data não informada' : val.toLocaleString('pt-BR');
+    return isNaN(val.getTime()) ? 'Data não informada' : formatBrazilDateTime(val);
   }
   if (typeof val === 'string' || typeof val === 'number') {
     const d = new Date(val);
-    return isNaN(d.getTime()) ? String(val) : d.toLocaleString('pt-BR');
+    return isNaN(d.getTime()) ? String(val) : formatBrazilDateTime(d);
   }
   return 'Data não informada';
 };
@@ -276,13 +282,14 @@ const getOrderScheduledInfo = (order: Order): { date: Date | null, timeStr: stri
     }
 
     if (dObj && !isNaN(dObj.getTime())) {
-      date = dObj;
-      const d = dObj.getDate();
-      const m = dObj.getMonth() + 1;
-      const y = dObj.getFullYear();
+      const brDate = getBrazilTodayDate(dObj);
+      date = brDate;
+      const d = brDate.getDate();
+      const m = brDate.getMonth() + 1;
+      const y = brDate.getFullYear();
       dateDisplay = `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
       if (!timeStr) {
-        timeStr = dObj.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+        timeStr = formatBrazilTime(dObj);
       }
     }
   }
@@ -318,7 +325,7 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
   
   // Finance States
   const [variableCosts, setVariableCosts] = useState<VariableCost[]>([]);
-  const [newVarCost, setNewVarCost] = useState<Partial<VariableCost>>({ description: '', amount: 0, date: toLocalISODate(new Date()) });
+  const [newVarCost, setNewVarCost] = useState<Partial<VariableCost>>({ description: '', amount: 0, date: toLocalISODate(getBrazilNowDate()) });
   const [varCostAmountInput, setVarCostAmountInput] = useState('');
   const [isEditingVarCost, setIsEditingVarCost] = useState<VariableCost | null>(null);
   const [isProportionalFixed, setIsProportionalFixed] = useState<boolean>(true);
@@ -377,14 +384,14 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
   const [newYearLabel, setNewYearLabel] = useState('');
   const [viewingSavedYear, setViewingSavedYear] = useState<{ id: string; label: string; data: any; date: string } | null>(null);
 
-  // Finance Dates (default to start and end of current month)
+  // Finance Dates (default to start and end of current month in Brazil)
   const [financeStartDate, setFinanceStartDate] = useState<string>(() => {
-    const now = new Date();
+    const now = getBrazilNowDate();
     const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
     return toLocalISODate(firstDay);
   });
   const [financeEndDate, setFinanceEndDate] = useState<string>(() => {
-    const now = new Date();
+    const now = getBrazilNowDate();
     const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
     return toLocalISODate(lastDay);
   });
@@ -519,7 +526,7 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
   const [showBirthdaysOnly, setShowBirthdaysOnly] = useState(false);
   const [showBatchSummary, setShowBatchSummary] = useState(false);
   const [orderViewMode, setOrderViewMode] = useState<'week' | 'list' | 'month'>('week');
-  const [calendarDate, setCalendarDate] = useState<Date>(new Date());
+  const [calendarDate, setCalendarDate] = useState<Date>(() => getBrazilNowDate());
   const [selectedOrderModal, setSelectedOrderModal] = useState<Order | null>(null);
   const [isEditingOrderDate, setIsEditingOrderDate] = useState<boolean>(false);
   const [tempOrderDate, setTempOrderDate] = useState<string>('');
@@ -982,7 +989,7 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
       const dataToSave = {
         description: newVarCost.description,
         amount: amountVal,
-        date: newVarCost.date || toLocalISODate(new Date())
+        date: newVarCost.date || toLocalISODate(getBrazilNowDate())
       };
 
       if (isEditingVarCost) {
@@ -994,7 +1001,7 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
         toast.success('Custo variável adicionado!');
       }
 
-      setNewVarCost({ description: '', amount: 0, date: toLocalISODate(new Date()) });
+      setNewVarCost({ description: '', amount: 0, date: toLocalISODate(getBrazilNowDate()) });
       setVarCostAmountInput('');
     } catch (err) {
       console.error('Erro ao salvar custo variável:', err);
@@ -2225,8 +2232,7 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
   };
 
   const closestUpcomingOrder = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = getBrazilTodayDate();
 
     const upcomingOrders = orders
       .map(o => {
@@ -2326,7 +2332,7 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
         ? 'PEDIDOS CORPORATIVOS (B2B)' 
         : 'PEDIDOS VAREJO (RETAIL)';
 
-      let textVersion = `========================================\n${settings?.brandName || 'Escola de gastronomia e negócios'}\n${listTitle}\nData: ${new Date().toLocaleString('pt-BR')}\nTotal de Pedidos: ${filteredOrders.length}\n========================================\n\n`;
+      let textVersion = `========================================\n${settings?.brandName || 'Escola de gastronomia e negócios'}\n${listTitle}\nData: ${formatBrazilDateTime()}\nTotal de Pedidos: ${filteredOrders.length}\n========================================\n\n`;
 
       const contentHtml = filteredOrders.map((order, index) => {
         const items = Array.isArray(order.items) ? order.items : [];
@@ -2359,7 +2365,7 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
         <div style="text-align: center; border-bottom: 2px dashed #000; padding-bottom: 6px; margin-bottom: 8px;">
           <h2 style="margin: 0; font-size: 14px; font-weight: 900; text-transform: uppercase;">${settings?.brandName || 'Escola de gastronomia e negócios'}</h2>
           <p style="margin: 3px 0 0 0; font-size: 11px; font-weight: bold;">${listTitle}</p>
-          <p style="margin: 2px 0 0 0; font-size: 10px; color: #555;">Gerado em: ${new Date().toLocaleString('pt-BR')} • Total: ${filteredOrders.length} pedidos</p>
+          <p style="margin: 2px 0 0 0; font-size: 10px; color: #555;">Gerado em: ${formatBrazilDateTime()} • Total: ${filteredOrders.length} pedidos</p>
         </div>
         ${contentHtml || '<div style="text-align: center; padding: 15px; color: #666;">Nenhum pedido encontrado.</div>'}
         <div style="font-size: 14px; font-weight: 900; text-align: right; border-top: 2px solid #000; padding-top: 6px; margin-top: 8px;">
@@ -2393,7 +2399,7 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
         });
       }
 
-      let textVersion = `========================================\n${settings?.brandName || 'Escola de gastronomia e negócios'}\nRELATÓRIO DE PRODUTOS DO CARDÁPIO\nGerado em: ${new Date().toLocaleString('pt-BR')}\nTotal de Produtos: ${products.length}\n========================================\n\n`;
+      let textVersion = `========================================\n${settings?.brandName || 'Escola de gastronomia e negócios'}\nRELATÓRIO DE PRODUTOS DO CARDÁPIO\nGerado em: ${formatBrazilDateTime()}\nTotal de Produtos: ${products.length}\n========================================\n\n`;
 
       const contentHtml = groupedProducts.map(group => {
         textVersion += `[${group.categoryTitle.toUpperCase()}]\n`;
@@ -2432,7 +2438,7 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
         <div style="text-align: center; border-bottom: 2px dashed #000; padding-bottom: 6px; margin-bottom: 8px;">
           <h2 style="margin: 0; font-size: 14px; font-weight: 900; text-transform: uppercase;">${settings?.brandName || 'Escola de gastronomia e negócios'}</h2>
           <p style="margin: 3px 0 0 0; font-size: 11px; font-weight: bold;">Relatório de Produtos do Cardápio</p>
-          <p style="margin: 2px 0 0 0; font-size: 10px; color: #555;">Gerado em: ${new Date().toLocaleString('pt-BR')} • Total: ${products.length} produtos</p>
+          <p style="margin: 2px 0 0 0; font-size: 10px; color: #555;">Gerado em: ${formatBrazilDateTime()} • Total: ${products.length} produtos</p>
         </div>
         ${contentHtml || '<div style="text-align: center; padding: 15px; color: #666;">Nenhum produto cadastrado.</div>'}
       `;
@@ -2469,7 +2475,7 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
         ? `Período: ${startDate || 'Início'} até ${endDate || 'Fim'}`
         : 'Todos os Pedidos';
 
-      let textVersion = `========================================\n${listTitle}\n${dateRangeText}\nGerado em: ${new Date().toLocaleString('pt-BR')}\n========================================\n\n[TOTAL DE ITENS]\n`;
+      let textVersion = `========================================\n${listTitle}\n${dateRangeText}\nGerado em: ${formatBrazilDateTime()}\n========================================\n\n[TOTAL DE ITENS]\n`;
       Object.entries(batchSummary.items).forEach(([title, qty]) => {
         textVersion += `${title}: ${qty}x\n`;
       });
@@ -2483,7 +2489,7 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
         <div style="text-align: center; border-bottom: 2px dashed #000; padding-bottom: 6px; margin-bottom: 8px;">
           <h2 style="margin: 0; font-size: 14px; font-weight: 900; text-transform: uppercase;">${listTitle}</h2>
           <p style="margin: 3px 0 0 0; font-size: 11px; font-weight: bold;">${dateRangeText}</p>
-          <p style="margin: 2px 0 0 0; font-size: 10px; color: #555;">Gerado em: ${new Date().toLocaleString('pt-BR')}</p>
+          <p style="margin: 2px 0 0 0; font-size: 10px; color: #555;">Gerado em: ${formatBrazilDateTime()}</p>
         </div>
         
         <div style="margin-bottom: 12px;">
@@ -2657,7 +2663,7 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
 ${settings?.brandName || 'Escola de gastronomia e negócios'}
 *** COMANDA DE PEDIDO ***
 ========================================
-EMITIDO EM: ${new Date().toLocaleString('pt-BR')}
+EMITIDO EM: ${formatBrazilDateTime()}
 PEDIDO ID: #${order.id}
 DATA CRIACAO: ${dateStr}
 
@@ -2684,7 +2690,7 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
         <div style="text-align: center; border-bottom: 2px dashed #000; padding-bottom: 6px; margin-bottom: 8px;">
           <h2 style="margin: 0; font-size: 14px; font-weight: 900; text-transform: uppercase;">${settings?.brandName || 'Escola de gastronomia e negócios'}</h2>
           <p style="margin: 3px 0 0 0; font-size: 10px; font-weight: bold;">*** COMANDA DE PEDIDO ***</p>
-          <p style="margin: 2px 0 0 0; font-size: 9px; color: #444;">Emitido em: ${new Date().toLocaleString('pt-BR')}</p>
+          <p style="margin: 2px 0 0 0; font-size: 9px; color: #444;">Emitido em: ${formatBrazilDateTime()}</p>
         </div>
         
         <div style="margin-bottom: 5px;">
@@ -2801,8 +2807,7 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
     
     if (month < 0 || month > 11 || day < 1 || day > 31) return false;
     
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = getBrazilTodayDate();
     const currentYear = today.getFullYear();
     
     const checkDates = [
@@ -3036,7 +3041,7 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
   };
 
   const isTodayCalendarDay = (d: Date) => {
-    return isSameCalendarDay(d, new Date());
+    return isSameCalendarDay(d, getBrazilTodayDate());
   };
 
   const getOrdersForDay = (day: Date) => {
@@ -3072,7 +3077,7 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
 
   // Financial Preset Helpers
   const setPresetThisMonth = () => {
-    const now = new Date();
+    const now = getBrazilNowDate();
     const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
     const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
     setFinanceStartDate(toLocalISODate(firstDay));
@@ -3080,7 +3085,7 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
   };
 
   const setPresetLastMonth = () => {
-    const now = new Date();
+    const now = getBrazilNowDate();
     const firstDay = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     const lastDay = new Date(now.getFullYear(), now.getMonth(), 0);
     setFinanceStartDate(toLocalISODate(firstDay));
@@ -3088,8 +3093,8 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
   };
 
   const setPresetLast30Days = () => {
-    const end = new Date();
-    const start = new Date();
+    const end = getBrazilNowDate();
+    const start = getBrazilNowDate();
     start.setDate(end.getDate() - 29);
     setFinanceStartDate(toLocalISODate(start));
     setFinanceEndDate(toLocalISODate(end));
@@ -3304,7 +3309,7 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
       updated = savedYears.map(y => y.label.toLowerCase() === label.toLowerCase() ? {
         ...y,
         data: { ...egnSheet },
-        date: new Date().toLocaleDateString('pt-BR')
+        date: formatBrazilDate()
       } : y);
       toast.success(`Planilha "${label}" atualizada!`);
     } else {
@@ -3312,7 +3317,7 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
         id: Math.random().toString(36).substring(2),
         label,
         data: { ...egnSheet },
-        date: new Date().toLocaleDateString('pt-BR')
+        date: formatBrazilDate()
       };
       updated = [newItem, ...savedYears];
       toast.success(`Planilha "${label}" salva no histórico!`);
@@ -4699,7 +4704,7 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                           type="button"
                           onClick={() => {
                             setIsEditingVarCost(null);
-                            setNewVarCost({ description: '', amount: 0, date: toLocalISODate(new Date()) });
+                            setNewVarCost({ description: '', amount: 0, date: toLocalISODate(getBrazilNowDate()) });
                             setVarCostAmountInput('');
                           }}
                           className="px-4 py-3 rounded-xl font-bold bg-gray-200 text-gray-700 hover:bg-gray-300 transition-all cursor-pointer text-xs"
@@ -5570,7 +5575,7 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                       value={settings?.minDeliveryDate || ''}
                       onChange={val => setSettings({ ...settings, minDeliveryDate: val })}
                       disablePast={true}
-                      minDate={new Date()}
+                      minDate={getBrazilTodayDate()}
                     />
                     <p className="text-[11px] text-gray-500">
                       Se preenchido, o cliente não poderá escolher datas anteriores no calendário do carrinho.
@@ -8191,7 +8196,7 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                       <ChevronLeft size={16} />
                     </button>
                     <button
-                      onClick={() => setCalendarDate(new Date())}
+                      onClick={() => setCalendarDate(getBrazilNowDate())}
                       className="px-3 py-1.5 rounded-lg text-gray-800 font-bold text-xs hover:bg-white transition-all cursor-pointer"
                     >
                       Hoje
@@ -9618,9 +9623,9 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                         <span>Último pedido:</span>
                         <span className="font-bold text-gray-700">
                           {customer.lastOrder?.toDate 
-                            ? customer.lastOrder.toDate().toLocaleDateString('pt-BR') 
+                            ? formatBrazilDate(customer.lastOrder.toDate())
                             : customer.lastOrder instanceof Date
-                              ? customer.lastOrder.toLocaleDateString('pt-BR')
+                              ? formatBrazilDate(customer.lastOrder)
                               : 'N/A'}
                         </span>
                       </div>
@@ -10334,12 +10339,12 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
         )}
 
         {isAddingOrder && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-md">
             <motion.div 
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="bg-white p-6 md:p-8 rounded-3xl w-full max-w-3xl shadow-2xl space-y-6 max-h-[90vh] overflow-y-auto text-gray-900 border border-gray-200"
+              className="bg-white p-4 sm:p-6 md:p-8 rounded-3xl w-full max-w-3xl shadow-2xl space-y-6 max-h-[90vh] overflow-y-auto overflow-x-hidden text-gray-900 border border-gray-200"
             >
               <div className="flex justify-between items-center pb-3 border-b border-gray-100">
                 <h3 className="text-2xl font-serif font-bold text-gray-900">Criar Pedido Manual</h3>
@@ -10570,7 +10575,7 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                 </div>
 
                 {/* Seção Adicionar Itens */}
-                <div className="space-y-4 p-5 rounded-2xl bg-gray-50 border border-gray-200 shadow-sm">
+                <div className="space-y-4 p-4 sm:p-5 rounded-2xl bg-gray-50 border border-gray-200 shadow-sm min-w-0">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-gray-200">
                     <div>
                       <h4 className="text-sm font-bold uppercase tracking-wider text-gray-900">Adicionar Itens ao Pedido</h4>
@@ -10578,12 +10583,12 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                     </div>
                     
                     {/* Opções: Do Cardápio OU Fora do Cardápio */}
-                    <div className="inline-flex bg-gray-200/80 p-1 rounded-xl gap-1 self-start sm:self-auto">
+                    <div className="flex flex-wrap w-full sm:w-auto sm:inline-flex bg-gray-200/80 p-1 rounded-xl gap-1 self-start sm:self-auto">
                       <button
                         type="button"
                         onClick={() => setManualItemSource('catalog')}
                         className={cn(
-                          "px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
+                          "flex-1 sm:flex-initial px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer",
                           manualItemSource === 'catalog'
                             ? "bg-white text-gray-900 shadow-sm font-extrabold"
                             : "text-gray-600 hover:text-gray-900"
@@ -10596,7 +10601,7 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                         type="button"
                         onClick={() => setManualItemSource('custom')}
                         className={cn(
-                          "px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer",
+                          "flex-1 sm:flex-initial px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer",
                           manualItemSource === 'custom'
                             ? "bg-amber-800 text-white shadow-sm font-extrabold"
                             : "text-gray-600 hover:text-gray-900"
@@ -10654,20 +10659,20 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                         />
                       </div>
 
-                      <div className="flex items-center gap-3 pt-3 border-t border-amber-200/80">
-                        <div className="flex items-center border border-gray-300 rounded-xl overflow-hidden bg-white shadow-sm">
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-3 border-t border-amber-200/80">
+                        <div className="flex items-center border border-gray-300 rounded-xl overflow-hidden bg-white shadow-sm shrink-0 self-start sm:self-auto">
                           <button
                             type="button"
                             onClick={() => setCustomItemQty(Math.max(1, customItemQty - 1))}
-                            className="px-3 py-2 hover:bg-gray-100 font-bold border-r border-gray-300 text-gray-900 text-sm cursor-pointer"
+                            className="px-4 py-2.5 hover:bg-gray-100 font-bold border-r border-gray-300 text-gray-900 text-sm cursor-pointer min-w-[44px]"
                           >
                             -
                           </button>
-                          <span className="px-4 py-2 font-bold text-sm min-w-[32px] text-center text-gray-900">{customItemQty}</span>
+                          <span className="px-4 py-2.5 font-bold text-sm min-w-[40px] text-center text-gray-900">{customItemQty}</span>
                           <button
                             type="button"
                             onClick={() => setCustomItemQty(customItemQty + 1)}
-                            className="px-3 py-2 hover:bg-gray-100 font-bold border-l border-gray-300 text-gray-900 text-sm cursor-pointer"
+                            className="px-4 py-2.5 hover:bg-gray-100 font-bold border-l border-gray-300 text-gray-900 text-sm cursor-pointer min-w-[44px]"
                           >
                             +
                           </button>
@@ -10676,9 +10681,9 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                         <button
                           type="button"
                           onClick={handleAddCustomManualItem}
-                          className="flex-grow py-3 bg-amber-800 hover:bg-amber-900 text-white font-bold rounded-xl text-sm transition-all uppercase tracking-wider shadow-md cursor-pointer flex items-center justify-center gap-2"
+                          className="w-full sm:w-auto sm:flex-grow py-3 px-4 bg-amber-800 hover:bg-amber-900 text-white font-bold rounded-xl text-sm transition-all uppercase tracking-wider shadow-md cursor-pointer flex items-center justify-center gap-2 text-center"
                         >
-                          <PlusCircle size={18} />
+                          <PlusCircle size={18} className="shrink-0" />
                           <span>Adicionar Item Fora do Cardápio</span>
                         </button>
                       </div>
@@ -10924,20 +10929,20 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                           )}
 
                           {/* Quantidade e Adicionar */}
-                          <div className="flex items-center gap-3 pt-3 border-t border-gray-100">
-                            <div className="flex items-center border border-gray-300 rounded-xl overflow-hidden bg-white shadow-sm">
+                          <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-3 border-t border-gray-100">
+                            <div className="flex items-center border border-gray-300 rounded-xl overflow-hidden bg-white shadow-sm shrink-0 self-start sm:self-auto">
                               <button
                                 type="button"
                                 onClick={() => setManualProductQty(Math.max(1, manualProductQty - 1))}
-                                className="px-3 py-2 hover:bg-gray-100 font-bold border-r border-gray-300 text-gray-900 text-sm cursor-pointer"
+                                className="px-4 py-2.5 hover:bg-gray-100 font-bold border-r border-gray-300 text-gray-900 text-sm cursor-pointer min-w-[44px]"
                               >
                                 -
                               </button>
-                              <span className="px-4 py-2 font-bold text-sm min-w-[32px] text-center text-gray-900">{manualProductQty}</span>
+                              <span className="px-4 py-2.5 font-bold text-sm min-w-[40px] text-center text-gray-900">{manualProductQty}</span>
                               <button
                                 type="button"
                                 onClick={() => setManualProductQty(manualProductQty + 1)}
-                                className="px-3 py-2 hover:bg-gray-100 font-bold border-l border-gray-300 text-gray-900 text-sm cursor-pointer"
+                                className="px-4 py-2.5 hover:bg-gray-100 font-bold border-l border-gray-300 text-gray-900 text-sm cursor-pointer min-w-[44px]"
                               >
                                 +
                               </button>
@@ -10946,7 +10951,7 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                             <button
                               type="button"
                               onClick={handleAddManualItem}
-                              className="flex-grow py-3 bg-green-600 hover:bg-green-700 text-white font-bold rounded-xl text-sm transition-all uppercase tracking-wider shadow-md cursor-pointer"
+                              className="w-full sm:w-auto sm:flex-grow py-3 px-4 bg-green-600 hover:bg-green-700 text-white font-bold rounded-xl text-sm transition-all uppercase tracking-wider shadow-md cursor-pointer text-center"
                             >
                               Adicionar Item ao Pedido
                             </button>
@@ -11079,7 +11084,7 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                             #{order.id.slice(-6).toUpperCase()}
                           </span>
                           <span className="text-xs text-gray-500 font-medium">
-                            {order.createdAt?.toDate ? order.createdAt.toDate().toLocaleString('pt-BR') : 'N/A'}
+                            {order.createdAt?.toDate ? formatBrazilDateTime(order.createdAt.toDate()) : 'N/A'}
                           </span>
                           {order.pickupDate && (
                             <span 

@@ -89,3 +89,83 @@ export function formatBrazilTime(dateInput: Date = new Date()): string {
   });
 }
 
+export function formatBRLNumber(value: number): string {
+  return Number(value || 0).toLocaleString('pt-BR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+}
+
+export function formatCurrencyInputMask(raw: string): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '0,00';
+  const cents = parseInt(digits, 10) || 0;
+  return (cents / 100).toLocaleString('pt-BR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+}
+
+export function parseCurrencyInputMask(masked: string): number {
+  const digits = String(masked || '').replace(/\D/g, '');
+  if (!digits) return 0;
+  return (parseInt(digits, 10) || 0) / 100;
+}
+
+export function formatCpfCnpjMask(raw: string): string {
+  const digits = String(raw || '').replace(/\D/g, '').slice(0, 14);
+  if (digits.length <= 11) {
+    return digits
+      .replace(/^(\d{3})(\d)/, '$1.$2')
+      .replace(/^(\d{3})\.(\d{3})(\d)/, '$1.$2.$3')
+      .replace(/^(\d{3})\.(\d{3})\.(\d{3})(\d)/, '$1.$2.$3-$4');
+  }
+  return digits
+    .replace(/^(\d{2})(\d)/, '$1.$2')
+    .replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3')
+    .replace(/^(\d{2})\.(\d{3})\.(\d{3})(\d)/, '$1.$2.$3/$4')
+    .replace(/^(\d{2})\.(\d{3})\.(\d{3})\/(\d{4})(\d)/, '$1.$2.$3/$4-$5');
+}
+
+export function isValidCpfCnpj(raw: string): boolean {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length === 11) {
+    if (/^(\d)\1{10}$/.test(digits)) return false;
+    let sum = 0;
+    for (let i = 0; i < 9; i++) sum += Number(digits[i]) * (10 - i);
+    let rev = 11 - (sum % 11);
+    if (rev >= 10) rev = 0;
+    if (rev !== Number(digits[9])) return false;
+    sum = 0;
+    for (let i = 0; i < 10; i++) sum += Number(digits[i]) * (11 - i);
+    rev = 11 - (sum % 11);
+    if (rev >= 10) rev = 0;
+    return rev === Number(digits[10]);
+  }
+  if (digits.length === 14) {
+    if (/^(\d)\1{13}$/.test(digits)) return false;
+    const calc = (len: number) => {
+      let sum = 0;
+      let pos = len - 7;
+      for (let i = len; i >= 1; i--) {
+        sum += Number(digits[len - i]) * pos--;
+        if (pos < 2) pos = 9;
+      }
+      return sum % 11 < 2 ? 0 : 11 - (sum % 11);
+    };
+    return calc(12) === Number(digits[12]) && calc(13) === Number(digits[13]);
+  }
+  return false;
+}
+
+export function safeHttpsUrl(url?: string): string {
+  if (!url || typeof url !== 'string') return '';
+  try {
+    const parsed = new URL(url.trim());
+    return parsed.protocol === 'https:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
+

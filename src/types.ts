@@ -106,6 +106,23 @@ export interface CartItem {
   };
 }
 
+export interface DeliveryNeighborhood {
+  id: string;
+  name: string;
+  fee: number;
+}
+
+export interface AsaasInstallment {
+  number: number;
+  value: number;
+  dueDate: string;
+  confirmedDate?: string;
+  status: string;
+  statusLabel?: string;
+  isPaid?: boolean;
+  invoiceUrl?: string;
+}
+
 export interface Order {
   id: string;
   customerName: string;
@@ -113,6 +130,9 @@ export interface Order {
   address: string;
   street?: string;
   number?: string;
+  neighborhood?: string;
+  deliveryFee?: number;
+  deliveryFeeCustom?: boolean;
   zipCode?: string;
   city?: string;
   state?: string;
@@ -125,6 +145,26 @@ export interface Order {
   observation: string;
   email: string;
   paymentMethod?: string;
+  paymentMethodLabel?: string;
+  paymentModality?: 'full' | 'half';
+  customerCpfCnpj?: string;
+  asaasPaymentId?: string;
+  asaasCustomerId?: string;
+  asaasStatus?: string;
+  asaasStatusLabel?: string;
+  asaasBillingType?: string;
+  asaasInvoiceUrl?: string;
+  asaasBankSlipUrl?: string;
+  asaasPixQrCode?: string;
+  asaasPixPayload?: string;
+  asaasValue?: number;
+  asaasNetValue?: number;
+  asaasPaidValue?: number;
+  asaasDueDate?: string;
+  asaasConfirmedDate?: string;
+  asaasLastSyncedAt?: string;
+  asaasEnvironment?: string;
+  asaasInstallments?: AsaasInstallment[];
   isB2B?: boolean;
   isPJ?: boolean;
   b2bCompanyName?: string;
@@ -260,6 +300,8 @@ export interface Settings {
   fixedContabilidade?: number;
   fixedSalarios?: number;
   fixedMei?: number;
+  // Delivery neighborhoods and fees
+  deliveryNeighborhoods?: DeliveryNeighborhood[];
   customFixedCosts?: { label: string; amount: number }[];
 }
 

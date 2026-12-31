@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { db } from '../firebase';
 import { collection, onSnapshot, addDoc, updateDoc, serverTimestamp, doc, query, orderBy } from 'firebase/firestore';
 import { Product, Order, Settings, Category, CartItem, Side, ProductSize, ImageGallery } from '../types';
-import { Plus, Minus, ShoppingBag, X, MessageCircle, MessageSquare, Check, Calendar, Building2, User, Phone, MapPin, RefreshCw, ChevronDown, Snowflake, Flame, Utensils, Apple, Sparkles, Info, AlertCircle, CheckCircle2, Clock, Ban, HelpCircle, Leaf, Search, Megaphone } from 'lucide-react';
+import { Plus, Minus, ShoppingBag, X, MessageCircle, MessageSquare, Check, Calendar, Building2, User, Phone, MapPin, RefreshCw, ChevronDown, Menu as MenuIcon, Snowflake, Flame, Utensils, Apple, Sparkles, Info, AlertCircle, CheckCircle2, Clock, Ban, HelpCircle, Leaf, Search, Megaphone, QrCode, CreditCard, Wallet, Barcode, Copy, ExternalLink } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { cn, getBrazilTodayDate } from '../lib/utils';
+import { cn, getBrazilTodayDate, formatBRLNumber, formatCpfCnpjMask, isValidCpfCnpj, safeHttpsUrl } from '../lib/utils';
 import { toast } from 'sonner';
 import BRDatePicker from './BRDatePicker';
 import { initialProducts, initialCategories } from '../data/defaultCatalog';
@@ -458,6 +458,28 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
   const [comboDishSelections, setComboDishSelections] = useState<Record<string, number>>({});
   const [selectedDishForNutritionalInfo, setSelectedDishForNutritionalInfo] = useState<Product | null>(null);
   const [comboSearchTerm, setComboSearchTerm] = useState<string>('');
+  const [isCategoryMenuOpen, setIsCategoryMenuOpen] = useState<boolean>(false);
+  const categoryMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isCategoryMenuOpen) return;
+    const handleClickOutside = (event: MouseEvent | TouchEvent) => {
+      if (categoryMenuRef.current && !categoryMenuRef.current.contains(event.target as Node)) {
+        setIsCategoryMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsCategoryMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('touchstart', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isCategoryMenuOpen]);
 
   useEffect(() => {
     if (isCustomModalOpen || selectedProductForDetails) {
@@ -477,6 +499,20 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
     }
   });
 
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'pix' | 'credit_card' | 'debit_card' | 'boleto' | 'vr_va'>('pix');
+  const [asaasChargeResult, setAsaasChargeResult] = useState<{
+    paymentId: string;
+    status: string;
+    invoiceUrl: string;
+    bankSlipUrl?: string;
+    pixQrCode?: string;
+    pixPayload?: string;
+    value: number;
+    billingMethod: string;
+    environment?: string;
+  } | null>(null);
+  const [copiedPix, setCopiedPix] = useState(false);
+
   const [formData, setFormData] = useState(() => {
     const empty = {
       nome: '',
@@ -484,12 +520,14 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
       endereco: '',
       street: '',
       number: '',
+      neighborhood: '',
       zipCode: '',
       city: '',
       state: '',
       aniversario: '',
       observacao: '',
       email: '',
+      cpfCnpj: '',
       deliveryOption: 'delivery' as 'delivery' | 'pickup',
       scheduledDate: '',
       scheduledTime: ''
@@ -504,11 +542,13 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
           telefone: parsed.telefone ? formatBRPhone(String(parsed.telefone)) : '',
           street: parsed.street || '',
           number: parsed.number || '',
+          neighborhood: parsed.neighborhood || '',
           zipCode: parsed.zipCode || '',
           city: parsed.city || '',
           state: parsed.state || '',
           aniversario: parsed.aniversario || '',
           email: parsed.email || '',
+          cpfCnpj: parsed.cpfCnpj ? formatCpfCnpjMask(String(parsed.cpfCnpj)) : '',
           deliveryOption: (parsed.deliveryOption === 'pickup' ? 'pickup' : 'delivery') as 'delivery' | 'pickup'
         };
       }
@@ -1219,6 +1259,38 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
     return total + itemPrice * item.quantity;
   }, 0);
 
+  const sortedNeighborhoods = [...(settings.deliveryNeighborhoods || [])].sort((a, b) =>
+    a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' })
+  );
+  const isCustomNeighborhood =
+    formData.deliveryOption === 'delivery' &&
+    sortedNeighborhoods.length > 0 &&
+    formData.neighborhood === '__outro__';
+  const selectedNeighborhoodObj =
+    formData.deliveryOption === 'delivery' && formData.neighborhood && formData.neighborhood !== '__outro__'
+      ? sortedNeighborhoods.find(n => n.name === formData.neighborhood) || null
+      : null;
+  const deliveryFee =
+    formData.deliveryOption === 'delivery' && selectedNeighborhoodObj
+      ? Number(selectedNeighborhoodObj.fee || 0)
+      : 0;
+  const checkoutTotal = cartTotal + deliveryFee;
+
+  const getPaymentMethodLabel = (method: 'pix' | 'credit_card' | 'debit_card' | 'boleto' | 'vr_va') => {
+    switch (method) {
+      case 'pix':
+        return 'Pix';
+      case 'credit_card':
+        return 'Cartão de Crédito';
+      case 'debit_card':
+        return 'Cartão de Débito';
+      case 'boleto':
+        return 'Boleto';
+      case 'vr_va':
+        return 'VR ou VA (na entrega/retirada)';
+    }
+  };
+
   const checkMarmitifyLimit = () => {
     return true;
   };
@@ -1279,6 +1351,21 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
       toast.error('O campo Estado é obrigatório!');
       return;
     }
+    if (formData.deliveryOption === 'delivery' && sortedNeighborhoods.length > 0 && !formData.neighborhood) {
+      toast.error('Por favor, selecione o seu bairro para entrega!');
+      return;
+    }
+    const willChargeOnline =
+      selectedPaymentMethod !== 'vr_va' &&
+      checkoutTotal > 0 &&
+      !cart.some(item => {
+        const p = products.find(prod => prod.id === item.productId);
+        return p?.priceType === 'consult' || p?.isCustomCake === true;
+      });
+    if (willChargeOnline && !isValidCpfCnpj(formData.cpfCnpj)) {
+      toast.error('Por favor, informe um CPF ou CNPJ válido para gerar o pagamento!');
+      return;
+    }
 
     const validation = validateCartItems();
     if (!validation.isValid) {
@@ -1337,7 +1424,17 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
       });
 
       const calculatedTax = 0;
-      const finalTotalWithTax = cartTotal;
+      const finalTotalWithTax = cartTotal + deliveryFee;
+      const neighborhoodLabel =
+        formData.deliveryOption === 'delivery'
+          ? isCustomNeighborhood
+            ? 'Outro (taxa a combinar)'
+            : selectedNeighborhoodObj?.name || formData.neighborhood || ''
+          : '';
+      const paymentMethodLabel = getPaymentMethodLabel(selectedPaymentMethod);
+      const formattedCpfCnpj = selectedPaymentMethod !== 'vr_va' && formData.cpfCnpj.trim()
+        ? formatCpfCnpjMask(formData.cpfCnpj)
+        : '';
 
       const formattedDateOnly = formData.scheduledDate
         ? (formData.scheduledDate.includes('-')
@@ -1358,9 +1455,12 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
       const orderData: Omit<Order, 'id'> = {
         customerName: formData.nome,
         phone: formData.telefone,
-        address: `${formData.street}, ${formData.number || 'S/N'} - ${formData.city} / ${formData.state}`,
+        address: `${formData.street}, ${formData.number || 'S/N'}${neighborhoodLabel ? ` - ${neighborhoodLabel}` : ''} - ${formData.city} / ${formData.state}`,
         street: formData.street,
         number: formData.number || '',
+        neighborhood: neighborhoodLabel,
+        deliveryFee: formData.deliveryOption === 'delivery' ? deliveryFee : 0,
+        deliveryFeeCustom: formData.deliveryOption === 'delivery' ? isCustomNeighborhood : false,
         zipCode: '',
         city: formData.city,
         state: formData.state,
@@ -1370,6 +1470,10 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
         scheduledTime: '',
         deliveryStatus: 'pending',
         paymentStatus: 'pending',
+        paymentMethod: selectedPaymentMethod,
+        paymentMethodLabel,
+        paymentModality: 'full',
+        customerCpfCnpj: formattedCpfCnpj,
         birthday: formData.aniversario || '',
         observation: formData.observacao || '',
         email: formData.email || '',
@@ -1458,9 +1562,11 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
           email: formData.email.trim(),
           street: formData.street.trim(),
           number: formData.number.trim(),
+          neighborhood: formData.neighborhood || '',
           zipCode: formData.zipCode.trim(),
           city: formData.city.trim(),
           state: formData.state.trim(),
+          cpfCnpj: formattedCpfCnpj,
           deliveryOption: formData.deliveryOption || 'delivery'
         }));
         setHasSavedCustomerProfile(true);
@@ -1516,6 +1622,39 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
         }
       }
       
+      let createdCharge: {
+        paymentId: string;
+        status: string;
+        invoiceUrl: string;
+        bankSlipUrl?: string;
+        pixQrCode?: string;
+        pixPayload?: string;
+        value: number;
+        billingMethod: string;
+        environment?: string;
+      } | null = null;
+
+      if (selectedPaymentMethod !== 'vr_va' && finalTotalWithTax > 0 && !hasConsultItems && targetOrderId) {
+        const chargeRes = await fetch('/api/asaas/create-charge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            orderId: targetOrderId,
+            billingMethod: selectedPaymentMethod,
+            cpfCnpj: formData.cpfCnpj
+          })
+        });
+        const chargeJson = await chargeRes.json();
+        if (!chargeRes.ok) {
+          throw new Error(chargeJson?.error || 'Não foi possível gerar a cobrança no Asaas.');
+        }
+        createdCharge = chargeJson;
+        setAsaasChargeResult(chargeJson);
+      } else {
+        setAsaasChargeResult(null);
+      }
+      setCopiedPix(false);
+
       const now = new Date();
       const timeStr = now.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
       const dateStr = now.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
@@ -1532,10 +1671,17 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
       if (formattedDateOnly) {
         message += `*${formData.deliveryOption === 'pickup' ? 'Data de Retirada' : 'Data de Entrega'}:* ${formattedDateOnly}\n`;
       }
+      if (neighborhoodLabel) {
+        message += `*Bairro:* ${neighborhoodLabel}\n`;
+      }
       message += `*${t.street}:* ${formData.street}\n`;
       message += `*${t.number}:* ${formData.number || '-'}\n`;
       message += `*${t.state}:* ${formData.state}\n`;
       message += `*${t.city}:* ${formData.city}\n`;
+      message += `*Forma de Pagamento:* ${paymentMethodLabel} (Integral 100%)\n`;
+      if (selectedPaymentMethod === 'vr_va') {
+        message += `*Obs. Pagamento:* O valor será pago integralmente na entrega ou retirada.\n`;
+      }
       message += `*${t.observation}:* ${formData.observacao || '-'}\n\n`;
 
       message += `*--- ${t.whatsappItems} ---*\n`;
@@ -1588,9 +1734,17 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
         }
       });
 
-      const finalTotalWithTax2 = cartTotal;
+      const finalTotalWithTax2 = finalTotalWithTax;
 
+      if (formData.deliveryOption === 'delivery' && (deliveryFee > 0 || isCustomNeighborhood)) {
+        message += `\n*Subtotal:* ${currencySymbol}${cartTotal.toFixed(2)}\n`;
+        message += `*Taxa de Entrega:* ${isCustomNeighborhood ? 'A combinar' : `${currencySymbol}${deliveryFee.toFixed(2)}`}\n`;
+      }
       message += `\n*${t.whatsappTotal}:* ${currencySymbol}${finalTotalWithTax2.toFixed(2)}\n`;
+
+      if (createdCharge?.invoiceUrl && safeHttpsUrl(createdCharge.invoiceUrl)) {
+        message += `\n*Link de Pagamento:* ${safeHttpsUrl(createdCharge.invoiceUrl)}\n`;
+      }
       
       if (hasConsultItems) {
         message += `\n⚠️ *${t.consultMessage}*\n`;
@@ -1619,9 +1773,9 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
           ? 'Pedido atualizado! Selecione a forma de envio abaixo.'
           : 'Pedido salvo! Selecione a forma de envio abaixo.'
       );
-    } catch (error) {
+    } catch (error: any) {
       console.error("Erro ao salvar pedido:", error);
-      toast.error('Erro ao finalizar pedido. Por favor, tente novamente.');
+      toast.error(error?.message || 'Erro ao finalizar pedido. Por favor, tente novamente.');
     } finally {
       setIsSubmitting(false);
     }
@@ -1637,6 +1791,8 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
     setIsModalOpen(false);
     setCheckoutStep('summary');
     setStandardSuccessUrls(null);
+    setAsaasChargeResult(null);
+    setCopiedPix(false);
     setFormData(prev => ({ 
       ...prev,
       scheduledDate: '',
@@ -2130,9 +2286,75 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
     return true;
   }).sort((a, b) => (typeof a.order === 'number' ? a.order : 9999) - (typeof b.order === 'number' ? b.order : 9999));
 
+  const alphabeticalCategories = filteredCategories
+    .filter(category =>
+      products.some(
+        p =>
+          (p.categoryId === category.id || (Array.isArray(p.categoryIds) && p.categoryIds.includes(category.id))) &&
+          p.isActive !== false &&
+          !p.onlyForCombos
+      )
+    )
+    .sort((a, b) => a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' }));
+
+  const handleScrollToCategory = (categoryId: string) => {
+    setIsCategoryMenuOpen(false);
+    const target = document.getElementById(`category-section-${categoryId}`);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   return (
     <div className="flex-grow flex flex-col items-center p-4 pb-32">
       {/* Removed catalog selector back button */}
+      {alphabeticalCategories.length > 0 && (
+        <div className="sticky top-3 z-40 w-full max-w-2xl flex items-start justify-start pointer-events-none -mb-6">
+          <div ref={categoryMenuRef} className="relative pointer-events-auto">
+            <button
+              type="button"
+              onClick={() => setIsCategoryMenuOpen(prev => !prev)}
+              aria-expanded={isCategoryMenuOpen}
+              aria-haspopup="menu"
+              className="inline-flex items-center gap-2.5 bg-white px-5 py-2.5 rounded-full shadow-md hover:shadow-lg border border-black/10 transition-all cursor-pointer active:scale-95"
+              style={{ color: getColorWithLegibility(settings.primaryColor, '#143D25') }}
+            >
+              <MenuIcon size={18} className="stroke-[2.2]" />
+              <span className="font-serif font-bold text-sm sm:text-base leading-none">Menu</span>
+              <ChevronDown
+                size={16}
+                className={cn('stroke-[2.4] transition-transform duration-200', isCategoryMenuOpen && 'rotate-180')}
+              />
+            </button>
+
+            <AnimatePresence>
+              {isCategoryMenuOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                  transition={{ duration: 0.16 }}
+                  role="menu"
+                  className="absolute left-0 mt-2 w-64 sm:w-72 max-h-[65vh] overflow-y-auto bg-white rounded-2xl shadow-xl border border-black/10 divide-y divide-gray-200"
+                >
+                  {alphabeticalCategories.map(category => (
+                    <button
+                      key={category.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => handleScrollToCategory(category.id)}
+                      className="w-full text-left px-5 py-3.5 font-serif font-bold text-sm sm:text-base leading-snug hover:bg-black/5 active:bg-black/10 transition-colors cursor-pointer bg-white"
+                      style={{ color: getColorWithLegibility(settings.primaryColor, '#143D25') }}
+                    >
+                      {category.title}
+                    </button>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
+      )}
 
         <div className="mt-8 mb-4 relative">
         <div className="w-40 h-40 rounded-full bg-white p-1 shadow-2xl overflow-hidden flex items-center justify-center border-4 border-white">
@@ -2241,7 +2463,7 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
             if (categoryProducts.length === 0) return null;
 
             return (
-              <div key={category.id} className="space-y-6">
+              <div key={category.id} id={`category-section-${category.id}`} className="space-y-6 scroll-mt-20">
                 <div className="border-b border-white/20 pb-2">
                   <h2 className="text-2xl sm:text-3xl font-serif font-black tracking-tight" style={{ color: settings.categoryTextColor || settings.primaryColor }}>
                     {category.title}
@@ -2955,6 +3177,101 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
 
                     {!hasRedirected ? (
                       <>
+                        {asaasChargeResult && (() => {
+                          const safeInvoice = safeHttpsUrl(asaasChargeResult.invoiceUrl);
+                          const safeBankSlip = safeHttpsUrl(asaasChargeResult.bankSlipUrl);
+                          const safeQrImg = asaasChargeResult.pixQrCode && /^[A-Za-z0-9+/=]+$/.test(asaasChargeResult.pixQrCode)
+                            ? `data:image/png;base64,${asaasChargeResult.pixQrCode}`
+                            : '';
+
+                          return (
+                            <div className="p-4 sm:p-5 rounded-2xl bg-white border border-gray-200 shadow-sm text-left space-y-3">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-extrabold uppercase tracking-wider text-gray-800 flex items-center gap-1.5">
+                                  <CreditCard size={15} style={{ color: settings.primaryColor || '#143D25' }} />
+                                  Pagamento Online (Integral)
+                                </span>
+                                <span className="text-sm font-black text-gray-900">
+                                  {currencySymbol}{formatBRLNumber(asaasChargeResult.value)}
+                                </span>
+                              </div>
+
+                              {asaasChargeResult.billingMethod === 'pix' && safeQrImg && (
+                                <div className="flex flex-col items-center gap-2 py-2">
+                                  <img
+                                    src={safeQrImg}
+                                    alt="QR Code Pix"
+                                    className="w-44 h-44 rounded-xl border border-gray-200 p-1 bg-white"
+                                  />
+                                  {asaasChargeResult.pixPayload && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        navigator.clipboard?.writeText(asaasChargeResult.pixPayload || '').then(() => {
+                                          setCopiedPix(true);
+                                          toast.success('Código Pix copiado!');
+                                          setTimeout(() => setCopiedPix(false), 3000);
+                                        }).catch(() => {
+                                          toast.error('Não foi possível copiar automaticamente.');
+                                        });
+                                      }}
+                                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold border border-gray-300 bg-gray-50 hover:bg-gray-100 text-gray-900 cursor-pointer transition-all"
+                                    >
+                                      {copiedPix ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                                      <span>{copiedPix ? 'Código Pix Copiado!' : 'Copiar Código Pix'}</span>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+
+                              {safeInvoice && (
+                                <a
+                                  href={safeInvoice}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="flex items-center justify-center gap-2 w-full py-3.5 px-4 rounded-xl font-bold text-sm shadow-md transition-all active:scale-95"
+                                  style={{
+                                    backgroundColor: settings.primaryColor || '#143D25',
+                                    color: getContrastText(settings.primaryColor || '#143D25')
+                                  }}
+                                >
+                                  <ExternalLink size={16} />
+                                  <span>
+                                    {asaasChargeResult.billingMethod === 'pix'
+                                      ? 'Abrir Fatura / Comprovante'
+                                      : asaasChargeResult.billingMethod === 'boleto'
+                                        ? 'Visualizar Boleto / Pagar'
+                                        : 'Pagar Agora no Asaas'}
+                                  </span>
+                                </a>
+                              )}
+
+                              {safeBankSlip && asaasChargeResult.billingMethod === 'boleto' && safeBankSlip !== safeInvoice && (
+                                <a
+                                  href={safeBankSlip}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl font-bold text-xs border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 transition-all"
+                                >
+                                  <Barcode size={15} />
+                                  <span>Baixar PDF do Boleto</span>
+                                </a>
+                              )}
+
+                              <p className="text-[11px] text-gray-500 font-medium leading-snug text-center">
+                                Assim que o pagamento for confirmado, o status será atualizado automaticamente no painel.
+                              </p>
+                            </div>
+                          );
+                        })()}
+
+                        {selectedPaymentMethod === 'vr_va' && (
+                          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 font-semibold text-xs text-left leading-relaxed">
+                            Pagamento selecionado: <strong>VR ou VA</strong>. O valor integral de{' '}
+                            <strong>{currencySymbol}{formatBRLNumber(checkoutTotal)}</strong> será pago na entrega ou retirada.
+                          </div>
+                        )}
+
                         <div className="p-4 rounded-xl bg-amber-500/5 border border-amber-500/20 text-amber-950 font-medium text-xs font-sans text-left leading-relaxed">
                           Para concluir o seu pedido e receber uma cópia dele, clique no botão abaixo
                         </div>
@@ -3460,12 +3777,14 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
                               endereco: '',
                               street: '',
                               number: '',
+                              neighborhood: '',
                               zipCode: '',
                               city: '',
                               state: '',
                               aniversario: '',
                               observacao: '',
                               email: '',
+                              cpfCnpj: '',
                               deliveryOption: 'delivery',
                               scheduledDate: '',
                               scheduledTime: ''
@@ -3689,6 +4008,33 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
                         </div>
                       </div>
 
+                      {formData.deliveryOption === 'delivery' && sortedNeighborhoods.length > 0 && (
+                        <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label htmlFor="checkout-neighborhood" className="text-xs font-extrabold uppercase text-amber-950">
+                              Bairro para Entrega *
+                            </label>
+                            <span className="text-[11px] font-bold text-amber-800">calcula a taxa</span>
+                          </div>
+                          <select
+                            id="checkout-neighborhood"
+                            required
+                            value={formData.neighborhood}
+                            onChange={e => setFormData({ ...formData, neighborhood: e.target.value })}
+                            className="w-full p-3 rounded-xl border border-amber-300 bg-white text-black font-semibold text-sm outline-none focus:ring-2 cursor-pointer"
+                            style={{ '--tw-ring-color': settings.primaryColor } as any}
+                          >
+                            <option value="">Selecione o seu bairro...</option>
+                            {sortedNeighborhoods.map(item => (
+                              <option key={item.id} value={item.name}>
+                                {item.name} - R$ {formatBRLNumber(item.fee)}
+                              </option>
+                            ))}
+                            <option value="__outro__">Outro (Bairro não listado - taxa a combinar)</option>
+                          </select>
+                        </div>
+                      )}
+
                       <div className="space-y-1">
                         <label htmlFor="checkout-observation" className="text-xs font-bold uppercase text-black">{t.observation}</label>
                         <textarea 
@@ -3700,6 +4046,138 @@ export default function Menu({ settings: initialSettings }: { settings: Settings
                           value={formData.observacao}
                           onChange={e => setFormData({...formData, observacao: e.target.value})}
                         />
+                      </div>
+
+                      {/* FORMA DE PAGAMENTO (INTEGRAL) */}
+                      <div className="p-4 sm:p-5 rounded-3xl bg-white border border-gray-200 shadow-xs space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-100">
+                          <span className="text-xs font-extrabold uppercase tracking-wider text-gray-800">
+                            Valor a Pagar
+                          </span>
+                          <span
+                            className="px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wide"
+                            style={{
+                              backgroundColor: settings.primaryColor || '#143D25',
+                              color: getContrastText(settings.primaryColor || '#143D25')
+                            }}
+                          >
+                            Integral (100%)
+                          </span>
+                        </div>
+
+                        <div className="space-y-2">
+                          <span className="text-xs font-extrabold uppercase tracking-wider text-gray-800 block">
+                            Forma de Pagamento *
+                          </span>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {([
+                              { id: 'pix', label: 'Pix', sub: 'À vista • QR Code', Icon: QrCode },
+                              { id: 'credit_card', label: 'Crédito', sub: 'Parcela única • Integral', Icon: CreditCard },
+                              { id: 'debit_card', label: 'Débito', sub: 'Parcela única • Integral', Icon: CreditCard },
+                              { id: 'boleto', label: 'Boleto', sub: 'Parcela única • Hoje', Icon: Barcode },
+                              { id: 'vr_va', label: 'VR ou VA', sub: 'Pagar na entrega ou retirada', Icon: Wallet }
+                            ] as const).map(({ id, label, sub, Icon }) => {
+                              const isSelected = selectedPaymentMethod === id;
+                              return (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  onClick={() => setSelectedPaymentMethod(id)}
+                                  className={cn(
+                                    'flex items-center gap-3 p-3.5 rounded-2xl border text-left transition-all cursor-pointer',
+                                    id === 'vr_va' && 'sm:col-span-2',
+                                    isSelected
+                                      ? 'border-transparent shadow-sm'
+                                      : 'bg-white border-gray-200 hover:border-gray-300 text-gray-900'
+                                  )}
+                                  style={
+                                    isSelected
+                                      ? {
+                                          backgroundColor: settings.primaryColor || '#143D25',
+                                          color: getContrastText(settings.primaryColor || '#143D25')
+                                        }
+                                      : undefined
+                                  }
+                                >
+                                  <Icon size={20} className="shrink-0" />
+                                  <div className="min-w-0">
+                                    <span className="block text-sm font-extrabold leading-tight">{label}</span>
+                                    <span className={cn('block text-[11px] font-medium mt-0.5', isSelected ? 'opacity-85' : 'text-gray-500')}>
+                                      {sub}
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {selectedPaymentMethod === 'vr_va' ? (
+                          <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 font-semibold leading-relaxed flex items-start gap-2">
+                            <Info size={16} className="text-amber-700 shrink-0 mt-0.5" />
+                            <span>
+                              O valor será pago integralmente na entrega ou retirada.
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5 pt-1">
+                            <label htmlFor="checkout-cpfcnpj" className="text-xs font-extrabold uppercase text-gray-800 block">
+                              CPF ou CNPJ *
+                            </label>
+                            <input
+                              id="checkout-cpfcnpj"
+                              type="text"
+                              inputMode="numeric"
+                              required
+                              placeholder="000.000.000-00"
+                              value={formData.cpfCnpj}
+                              onChange={e => setFormData({ ...formData, cpfCnpj: formatCpfCnpjMask(e.target.value) })}
+                              className="w-full p-3 rounded-xl border border-gray-300 focus:ring-2 outline-none text-black font-semibold text-sm bg-white"
+                              style={{ '--tw-ring-color': settings.primaryColor } as any}
+                            />
+                            <p className="text-[11px] text-gray-500 font-medium">
+                              Necessário para emissão segura da cobrança pelo Asaas.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* RESUMO DE VALORES */}
+                      <div className="p-4 sm:p-5 rounded-3xl bg-white border border-gray-200 shadow-xs space-y-2.5 text-sm text-gray-800">
+                        <div className="flex justify-between items-center font-medium text-gray-600">
+                          <span>Subtotal dos itens:</span>
+                          <span className="font-bold text-gray-900">{currencySymbol}{formatBRLNumber(cartTotal)}</span>
+                        </div>
+                        {formData.deliveryOption === 'delivery' ? (
+                          <div className="flex justify-between items-center font-medium text-gray-600">
+                            <span>Taxa de Entrega:</span>
+                            <span className="font-bold text-gray-900">
+                              {sortedNeighborhoods.length === 0
+                                ? 'A combinar'
+                                : !formData.neighborhood
+                                  ? 'Selecione o bairro'
+                                  : isCustomNeighborhood
+                                    ? 'A combinar'
+                                    : `${currencySymbol}${formatBRLNumber(deliveryFee)}`}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="flex justify-between items-center font-medium text-gray-600">
+                            <span>Retirada no local:</span>
+                            <span className="font-bold text-emerald-700">Grátis</span>
+                          </div>
+                        )}
+                        <div className="pt-2.5 border-t border-gray-200 flex justify-between items-center">
+                          <span className="font-extrabold text-base text-gray-900">Total do Pedido:</span>
+                          <span className="font-black text-xl text-gray-900">
+                            {currencySymbol}{formatBRLNumber(checkoutTotal)}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-gray-500 font-medium pt-0.5">
+                          {selectedPaymentMethod === 'vr_va'
+                            ? 'Pagamento integral na entrega ou retirada (VR ou VA).'
+                            : `Pagamento integral (${getPaymentMethodLabel(selectedPaymentMethod)}) gerado com segurança via Asaas.`}
+                        </p>
                       </div>
 
                       <div className="flex gap-3 pt-4">

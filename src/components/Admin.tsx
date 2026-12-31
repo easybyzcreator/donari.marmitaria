@@ -7,7 +7,7 @@ import {
   query, orderBy 
 } from 'firebase/firestore';
 import { signInAnonymously } from 'firebase/auth';
-import { Product, Order, Settings, Category, Side, ImageGallery, VariableCost } from '../types';
+import { Product, Order, Settings, Category, Side, ImageGallery, VariableCost, DeliveryNeighborhood } from '../types';
 import { 
   Settings as SettingsIcon, Package, Boxes, History, LogOut, Plus, Trash2, Edit2, 
   Save, X, Copy, CheckCircle2, Loader2, Layers, Image as ImageIcon,
@@ -15,7 +15,7 @@ import {
   DollarSign, Coins, ChevronDown, ChevronUp, Users, Download, Truck, Search, Info, Table,
   ChevronLeft, ChevronRight, Clock, LayoutGrid, CalendarDays, Check, ShoppingBag, User, Mail, MapPin, FileText,
   ExternalLink, Utensils, RefreshCw, HelpCircle, Leaf, Code, ToggleLeft, ToggleRight,
-  PlusCircle, Megaphone
+  PlusCircle, Megaphone, CreditCard
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
@@ -25,7 +25,11 @@ import {
   getBrazilNowDate,
   formatBrazilDateTime,
   formatBrazilDate,
-  formatBrazilTime
+  formatBrazilTime,
+  formatBRLNumber,
+  formatCurrencyInputMask,
+  parseCurrencyInputMask,
+  safeHttpsUrl
 } from '../lib/utils';
 import { toast } from 'sonner';
 import Footer from './Footer';
@@ -395,6 +399,7 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
     const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
     return toLocalISODate(lastDay);
   });
+  const [financeDateMode, setFinanceDateMode] = useState<'scheduled' | 'created'>('scheduled');
 
   // Fixed Costs Inputs
   const [fixedRentInput, setFixedRentInput] = useState('');
@@ -528,6 +533,130 @@ export default function Admin({ settings, setSettings, setIsAdmin }: {
   const [orderViewMode, setOrderViewMode] = useState<'week' | 'list' | 'month'>('week');
   const [calendarDate, setCalendarDate] = useState<Date>(() => getBrazilNowDate());
   const [selectedOrderModal, setSelectedOrderModal] = useState<Order | null>(null);
+  const [newNeighborhoodName, setNewNeighborhoodName] = useState('');
+  const [newNeighborhoodFeeMask, setNewNeighborhoodFeeMask] = useState('0,00');
+  const [editingNeighborhoodId, setEditingNeighborhoodId] = useState<string | null>(null);
+  const [editingNeighborhoodName, setEditingNeighborhoodName] = useState('');
+  const [editingNeighborhoodFeeMask, setEditingNeighborhoodFeeMask] = useState('0,00');
+  const [isSavingNeighborhoods, setIsSavingNeighborhoods] = useState(false);
+  const [isSyncingAsaasOrder, setIsSyncingAsaasOrder] = useState(false);
+
+  const persistNeighborhoods = async (nextList: DeliveryNeighborhood[]) => {
+    const sorted = [...nextList].sort((a, b) =>
+      a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' })
+    );
+    setSettings((prev: any) => ({ ...prev, deliveryNeighborhoods: sorted }));
+    setIsSavingNeighborhoods(true);
+    try {
+      await setDoc(doc(db, 'configuracoes', 'geral'), { deliveryNeighborhoods: sorted }, { merge: true });
+      return true;
+    } catch (err) {
+      console.error('Erro ao salvar bairros:', err);
+      toast.error('Erro ao salvar bairros e taxas de entrega.');
+      return false;
+    } finally {
+      setIsSavingNeighborhoods(false);
+    }
+  };
+
+  const handleAddNeighborhood = async () => {
+    const cleanName = newNeighborhoodName.trim();
+    if (!cleanName) {
+      toast.error('Informe o nome do bairro ou região.');
+      return;
+    }
+    const current: DeliveryNeighborhood[] = Array.isArray(settings?.deliveryNeighborhoods)
+      ? settings.deliveryNeighborhoods
+      : [];
+    if (current.some(b => b.name.toLowerCase() === cleanName.toLowerCase())) {
+      toast.error('Este bairro já está cadastrado.');
+      return;
+    }
+    const fee = parseCurrencyInputMask(newNeighborhoodFeeMask);
+    const nextItem: DeliveryNeighborhood = {
+      id: `b_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      fee
+    };
+    const ok = await persistNeighborhoods([...current, nextItem]);
+    if (ok) {
+      setNewNeighborhoodName('');
+      setNewNeighborhoodFeeMask('0,00');
+      toast.success(`Bairro "${cleanName}" adicionado!`);
+    }
+  };
+
+  const handleStartEditNeighborhood = (item: DeliveryNeighborhood) => {
+    setEditingNeighborhoodId(item.id);
+    setEditingNeighborhoodName(item.name);
+    setEditingNeighborhoodFeeMask(formatBRLNumber(item.fee));
+  };
+
+  const handleSaveEditNeighborhood = async () => {
+    if (!editingNeighborhoodId) return;
+    const cleanName = editingNeighborhoodName.trim();
+    if (!cleanName) {
+      toast.error('O nome do bairro não pode ficar vazio.');
+      return;
+    }
+    const current: DeliveryNeighborhood[] = Array.isArray(settings?.deliveryNeighborhoods)
+      ? settings.deliveryNeighborhoods
+      : [];
+    if (current.some(b => b.id !== editingNeighborhoodId && b.name.toLowerCase() === cleanName.toLowerCase())) {
+      toast.error('Já existe outro bairro com este nome.');
+      return;
+    }
+    const fee = parseCurrencyInputMask(editingNeighborhoodFeeMask);
+    const nextList = current.map(b =>
+      b.id === editingNeighborhoodId ? { ...b, name: cleanName, fee } : b
+    );
+    const ok = await persistNeighborhoods(nextList);
+    if (ok) {
+      setEditingNeighborhoodId(null);
+      setEditingNeighborhoodName('');
+      setEditingNeighborhoodFeeMask('0,00');
+      toast.success('Bairro atualizado!');
+    }
+  };
+
+  const handleDeleteNeighborhood = async (item: DeliveryNeighborhood) => {
+    const current: DeliveryNeighborhood[] = Array.isArray(settings?.deliveryNeighborhoods)
+      ? settings.deliveryNeighborhoods
+      : [];
+    const nextList = current.filter(b => b.id !== item.id);
+    const ok = await persistNeighborhoods(nextList);
+    if (ok) {
+      if (editingNeighborhoodId === item.id) {
+        setEditingNeighborhoodId(null);
+      }
+      toast.success(`Bairro "${item.name}" removido.`);
+    }
+  };
+
+  const handleSyncAsaasOrder = async (orderId: string) => {
+    if (!orderId || isSyncingAsaasOrder) return;
+    setIsSyncingAsaasOrder(true);
+    try {
+      const response = await fetch(`/api/asaas/sync-order/${encodeURIComponent(orderId)}`, {
+        method: 'POST'
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || 'Não foi possível consultar o status no Asaas.');
+      }
+      if (data?.update) {
+        setOrders(prev => prev.map(o => (o.id === orderId ? { ...o, ...data.update } : o)));
+        setSelectedOrderModal(prev => (prev && prev.id === orderId ? { ...prev, ...data.update } : prev));
+      }
+      toast.success('Status do pagamento atualizado com o Asaas!');
+    } catch (err: any) {
+      console.error('Erro ao atualizar status Asaas:', err);
+      toast.error(err?.message || 'Erro ao atualizar status no Asaas.');
+    } finally {
+      setIsSyncingAsaasOrder(false);
+    }
+  };
+
   const [isEditingOrderDate, setIsEditingOrderDate] = useState<boolean>(false);
   const [tempOrderDate, setTempOrderDate] = useState<string>('');
   const [isEditingOrder, setIsEditingOrder] = useState<Order | null>(null);
@@ -3100,19 +3229,40 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
     setFinanceEndDate(toLocalISODate(end));
   };
 
+  const setPresetThisYear = () => {
+    const now = getBrazilNowDate();
+    const firstDay = new Date(now.getFullYear(), 0, 1);
+    const lastDay = new Date(now.getFullYear(), 11, 31);
+    setFinanceStartDate(toLocalISODate(firstDay));
+    setFinanceEndDate(toLocalISODate(lastDay));
+  };
+
   const setPresetAllTime = () => {
     setFinanceStartDate('');
     setFinanceEndDate('');
   };
 
   // Financial Calculations useMemo
-  const { filteredFinanceOrders, totalRevenue, appliedFixed, totalVariable, netProfit, daysInPeriod, monthlyFixedSum } = useMemo(() => {
+  const {
+    filteredFinanceOrders,
+    totalRevenue,
+    appliedFixed,
+    totalVariable,
+    netProfit,
+    daysInPeriod,
+    baseDaysInMonth,
+    isSingleMonthPeriod,
+    fixedMonthsFactor,
+    monthlyFixedSum
+  } = useMemo(() => {
     const start = financeStartDate ? new Date(financeStartDate + 'T00:00:00') : null;
     const end = financeEndDate ? new Date(financeEndDate + 'T23:59:59') : null;
 
     // 1. Filter Orders
     const filteredOrders = orders.filter(order => {
-      const orderDate = getOrderEffectiveDate(order);
+      const orderDate = financeDateMode === 'created'
+        ? (getCreatedAtDate(order.createdAt) || getOrderEffectiveDate(order))
+        : getOrderEffectiveDate(order);
       if (!orderDate) return false;
       if (start && orderDate < start) return false;
       if (end && orderDate > end) return false;
@@ -3139,18 +3289,45 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
 
     const monthlySum = rent + internet + electricity + water + gas + sistemas + marketing + contabilidade + salarios + mei + customSum;
 
-    // Calculate days difference
+    // Calculate exact days difference and exact proportional month fraction using real days in each month
     let days = 30;
+    let baseDays = 30;
+    let isSingleMonth = true;
+    let monthsFactor = 1;
+
     if (financeStartDate && financeEndDate) {
-      const s = new Date(financeStartDate + 'T00:00:00');
-      const e = new Date(financeEndDate + 'T00:00:00');
-      const diffTime = Math.abs(e.getTime() - s.getTime());
-      days = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+      let s = new Date(financeStartDate + 'T00:00:00');
+      let e = new Date(financeEndDate + 'T00:00:00');
+      if (s > e) {
+        const tmp = s;
+        s = e;
+        e = tmp;
+      }
+
+      isSingleMonth = s.getFullYear() === e.getFullYear() && s.getMonth() === e.getMonth();
+      baseDays = new Date(s.getFullYear(), s.getMonth() + 1, 0).getDate();
+
+      let count = 0;
+      let fraction = 0;
+      const cursor = new Date(s.getFullYear(), s.getMonth(), s.getDate());
+      while (cursor <= e) {
+        const daysInCurMonth = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0).getDate();
+        fraction += 1 / daysInCurMonth;
+        count += 1;
+        cursor.setDate(cursor.getDate() + 1);
+      }
+
+      days = count;
+      monthsFactor = Math.round(fraction * 1000000) / 1000000;
+    } else {
+      const now = getBrazilNowDate();
+      baseDays = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+      days = baseDays;
     }
 
     let appliedFix = monthlySum;
     if (isProportionalFixed && financeStartDate && financeEndDate) {
-      appliedFix = (monthlySum / 30) * days;
+      appliedFix = monthlySum * monthsFactor;
     }
 
     // 3. Variable Costs
@@ -3174,9 +3351,12 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
       totalVariable: totVar,
       netProfit: profit,
       daysInPeriod: days,
+      baseDaysInMonth: baseDays,
+      isSingleMonthPeriod: isSingleMonth,
+      fixedMonthsFactor: monthsFactor,
       monthlyFixedSum: monthlySum
     };
-  }, [orders, settings, variableCosts, financeStartDate, financeEndDate, isProportionalFixed]);
+  }, [orders, settings, variableCosts, financeStartDate, financeEndDate, isProportionalFixed, financeDateMode]);
 
   const computedEgnSheetData = useMemo(() => {
     const monthsData = [];
@@ -3973,7 +4153,45 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                     <button onClick={setPresetThisMonth} className="px-2.5 py-1 text-[10px] font-bold uppercase bg-white hover:bg-gray-100 text-gray-700 rounded-lg transition-all cursor-pointer border border-gray-200 shadow-xs">Este Mês</button>
                     <button onClick={setPresetLastMonth} className="px-2.5 py-1 text-[10px] font-bold uppercase bg-white hover:bg-gray-100 text-gray-700 rounded-lg transition-all cursor-pointer border border-gray-200 shadow-xs">Mês Passado</button>
                     <button onClick={setPresetLast30Days} className="px-2.5 py-1 text-[10px] font-bold uppercase bg-white hover:bg-gray-100 text-gray-700 rounded-lg transition-all cursor-pointer border border-gray-200 shadow-xs">Últimos 30 dias</button>
+                    <button onClick={setPresetThisYear} className="px-2.5 py-1 text-[10px] font-bold uppercase bg-white hover:bg-gray-100 text-gray-700 rounded-lg transition-all cursor-pointer border border-gray-200 shadow-xs">Este Ano</button>
                     <button onClick={setPresetAllTime} className="px-2.5 py-1 text-[10px] font-bold uppercase bg-white hover:bg-gray-100 text-gray-700 rounded-lg transition-all cursor-pointer border border-gray-200 shadow-xs">Ver Tudo</button>
+                  </div>
+                  <div className="pt-2 mt-1 border-t border-gray-200/80 space-y-1.5">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-gray-500">Considerar pedidos pela:</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setFinanceDateMode('scheduled')}
+                        className={cn(
+                          "px-2.5 py-1 text-[10px] font-bold uppercase rounded-lg transition-all cursor-pointer border shadow-xs",
+                          financeDateMode === 'scheduled'
+                            ? "text-white border-transparent"
+                            : "bg-white hover:bg-gray-100 text-gray-700 border-gray-200"
+                        )}
+                        style={financeDateMode === 'scheduled' ? {
+                          backgroundColor: settings.primaryColor || '#865d39',
+                          color: getContrastText(settings.primaryColor || '#865d39')
+                        } : {}}
+                      >
+                        Data de Entrega
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFinanceDateMode('created')}
+                        className={cn(
+                          "px-2.5 py-1 text-[10px] font-bold uppercase rounded-lg transition-all cursor-pointer border shadow-xs",
+                          financeDateMode === 'created'
+                            ? "text-white border-transparent"
+                            : "bg-white hover:bg-gray-100 text-gray-700 border-gray-200"
+                        )}
+                        style={financeDateMode === 'created' ? {
+                          backgroundColor: settings.primaryColor || '#865d39',
+                          color: getContrastText(settings.primaryColor || '#865d39')
+                        } : {}}
+                      >
+                        Data do Pedido
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -4628,7 +4846,9 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                         onChange={e => setIsProportionalFixed(e.target.checked)}
                       />
                       <span className="text-xs text-gray-700 font-bold">
-                        Calcular proporcionalmente aos dias do período ({daysInPeriod} dias de 30)
+                        {isSingleMonthPeriod
+                          ? `Calcular proporcionalmente aos dias do período (${daysInPeriod} dias de ${baseDaysInMonth})`
+                          : `Calcular proporcionalmente aos dias do período (${daysInPeriod} dias • ${fixedMonthsFactor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${fixedMonthsFactor === 1 ? 'mês' : 'meses'})`}
                       </span>
                     </label>
                     <div className="text-[10px] text-gray-500 italic mt-1 leading-normal">
@@ -5717,6 +5937,195 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                   </div>
                 </div>
               </div>
+
+              {/* BAIRROS E TAXAS DE ENTREGA */}
+              {(() => {
+                const neighborhoodsList: DeliveryNeighborhood[] = [...(settings?.deliveryNeighborhoods || [])].sort((a, b) =>
+                  a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' })
+                );
+
+                return (
+                  <div className="bg-white rounded-3xl p-6 sm:p-7 border border-gray-200/80 shadow-sm space-y-5 text-gray-900">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <div className="p-2.5 rounded-2xl bg-blue-50 text-blue-600 border border-blue-100 shadow-2xs shrink-0">
+                        <MapPin size={22} className="stroke-[2.2]" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="font-serif font-bold text-lg text-gray-900">Bairros e Taxas de Entrega</h4>
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-blue-50 text-blue-700 border border-blue-200">
+                            {neighborhoodsList.length} {neighborhoodsList.length === 1 ? 'BAIRRO' : 'BAIRROS'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-500">
+                          Cadastre os bairros atendidos e seus valores de taxa de entrega. O cliente selecionará o bairro em ordem alfabética no checkout e o valor será somado ao pedido automaticamente.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Formulário Novo Bairro */}
+                    <div className="p-4 sm:p-5 bg-gray-50/70 rounded-2xl border border-gray-200 space-y-3">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-gray-700 block">
+                        + Cadastrar Novo Bairro / Região
+                      </span>
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                        <div className="md:col-span-6 space-y-1">
+                          <label className="text-[10px] font-extrabold uppercase tracking-wider text-gray-500 block">
+                            Nome do Bairro / Região
+                          </label>
+                          <input
+                            type="text"
+                            value={newNeighborhoodName}
+                            onChange={e => setNewNeighborhoodName(e.target.value)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddNeighborhood();
+                              }
+                            }}
+                            placeholder="Ex: Centro, Jardim América, etc."
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 bg-white text-sm text-gray-900 font-medium focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none"
+                          />
+                        </div>
+                        <div className="md:col-span-3 space-y-1">
+                          <label className="text-[10px] font-extrabold uppercase tracking-wider text-gray-500 block">
+                            Taxa de Entrega (R$)
+                          </label>
+                          <div className="relative">
+                            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400">R$</span>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={newNeighborhoodFeeMask}
+                              onChange={e => setNewNeighborhoodFeeMask(formatCurrencyInputMask(e.target.value))}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAddNeighborhood();
+                                }
+                              }}
+                              placeholder="0,00"
+                              className="w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-gray-300 bg-white text-sm text-gray-900 font-bold focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none"
+                            />
+                          </div>
+                        </div>
+                        <div className="md:col-span-3">
+                          <button
+                            type="button"
+                            disabled={isSavingNeighborhoods}
+                            onClick={handleAddNeighborhood}
+                            className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-sm transition-all cursor-pointer disabled:opacity-60"
+                          >
+                            <Plus size={15} />
+                            <span>Adicionar Bairro</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Lista de Bairros */}
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-gray-700">
+                          Bairros Cadastrados para Entrega
+                        </span>
+                        <span className="text-[11px] text-gray-500 font-medium">
+                          Opção &quot;Outro&quot; (sem taxa fixa) é incluída automaticamente no checkout
+                        </span>
+                      </div>
+
+                      {neighborhoodsList.length === 0 ? (
+                        <div className="p-5 rounded-2xl border border-dashed border-gray-300 text-center text-xs text-gray-500 font-medium bg-gray-50/40">
+                          Nenhum bairro cadastrado ainda. Adicione o primeiro bairro acima.
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                          {neighborhoodsList.map(item => (
+                            <div
+                              key={item.id}
+                              className="p-3.5 rounded-2xl border border-gray-200 bg-white shadow-2xs flex items-center justify-between gap-2.5"
+                            >
+                              {editingNeighborhoodId === item.id ? (
+                                <div className="w-full space-y-2">
+                                  <input
+                                    type="text"
+                                    value={editingNeighborhoodName}
+                                    onChange={e => setEditingNeighborhoodName(e.target.value)}
+                                    className="w-full px-2.5 py-1.5 rounded-lg border border-blue-300 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                  />
+                                  <div className="flex items-center gap-2">
+                                    <div className="relative flex-1">
+                                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-gray-400">R$</span>
+                                      <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        value={editingNeighborhoodFeeMask}
+                                        onChange={e => setEditingNeighborhoodFeeMask(formatCurrencyInputMask(e.target.value))}
+                                        className="w-full pl-7 pr-2 py-1.5 rounded-lg border border-blue-300 text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                      />
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={handleSaveEditNeighborhood}
+                                      disabled={isSavingNeighborhoods}
+                                      className="p-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+                                      title="Salvar"
+                                    >
+                                      <Check size={14} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingNeighborhoodId(null)}
+                                      className="p-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600 cursor-pointer"
+                                      title="Cancelar"
+                                    >
+                                      <X size={14} />
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <>
+                                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                    <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0">
+                                      <MapPin size={15} />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-extrabold uppercase text-gray-900 truncate">
+                                        {item.name}
+                                      </p>
+                                      <p className="text-xs font-bold text-blue-600">
+                                        Taxa: R$ {formatBRLNumber(item.fee)}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStartEditNeighborhood(item)}
+                                      className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
+                                      title="Editar bairro"
+                                    >
+                                      <Edit2 size={14} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteNeighborhood(item)}
+                                      className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 transition-colors cursor-pointer"
+                                      title="Excluir bairro"
+                                    >
+                                      <Trash2 size={14} />
+                                    </button>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* CONFIGURAÇÃO DOS BOTÕES DE INSTRUÇÕES (CARDÁPIO DO CLIENTE) */}
               <div className="bg-white rounded-3xl p-6 sm:p-7 border border-gray-200/80 shadow-sm space-y-5 text-gray-900">
@@ -9055,6 +9464,16 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                       <p className="font-medium text-gray-800">
                         {selectedOrderModal.b2bAddress || selectedOrderModal.address}
                       </p>
+                      {selectedOrderModal.neighborhood && (
+                        <p className="text-[11px] font-bold text-blue-700 pt-0.5">
+                          Bairro: {selectedOrderModal.neighborhood}
+                          {selectedOrderModal.deliveryFeeCustom
+                            ? ' (Taxa a combinar)'
+                            : typeof selectedOrderModal.deliveryFee === 'number' && selectedOrderModal.deliveryFee > 0
+                              ? ` • Taxa: R$ ${formatBRLNumber(selectedOrderModal.deliveryFee)}`
+                              : ''}
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -9112,6 +9531,25 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                         </span>
                       </div>
                     ))}
+
+                    {(selectedOrderModal.deliveryFee || selectedOrderModal.deliveryFeeCustom) ? (
+                      <div className="pt-2.5 border-t border-gray-100 space-y-1 text-xs">
+                        <div className="flex justify-between text-gray-600 font-medium">
+                          <span>Subtotal dos itens:</span>
+                          <span>
+                            {currencySymbol} {formatBRLNumber(selectedOrderModal.subtotal ?? Math.max(0, (selectedOrderModal.total || 0) - (selectedOrderModal.deliveryFee || 0)))}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-gray-600 font-medium">
+                          <span>Taxa de Entrega{selectedOrderModal.neighborhood ? ` (${selectedOrderModal.neighborhood})` : ''}:</span>
+                          <span>
+                            {selectedOrderModal.deliveryFeeCustom
+                              ? 'A combinar'
+                              : `${currencySymbol} ${formatBRLNumber(selectedOrderModal.deliveryFee || 0)}`}
+                          </span>
+                        </div>
+                      </div>
+                    ) : null}
 
                     <div className="pt-3 border-t border-gray-200 flex justify-between items-center">
                       <span className="font-serif font-bold text-sm text-gray-700">Total do Pedido:</span>
@@ -9212,6 +9650,170 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
                     </div>
                   </div>
                 </div>
+
+                {/* Pagamento Online & Parcelas */}
+                {(selectedOrderModal.paymentMethod || selectedOrderModal.asaasPaymentId || selectedOrderModal.customerCpfCnpj) && (() => {
+                  const isPaid = selectedOrderModal.paymentStatus === 'full' || ['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH'].includes(String(selectedOrderModal.asaasStatus || '').toUpperCase());
+                  const paidValue = isPaid ? Number(selectedOrderModal.asaasPaidValue ?? selectedOrderModal.asaasValue ?? selectedOrderModal.total ?? 0) : 0;
+                  const invoiceHref = safeHttpsUrl(selectedOrderModal.asaasInvoiceUrl);
+                  const isVrVa = selectedOrderModal.paymentMethod === 'vr_va';
+                  const installments = Array.isArray(selectedOrderModal.asaasInstallments) && selectedOrderModal.asaasInstallments.length > 0
+                    ? selectedOrderModal.asaasInstallments
+                    : selectedOrderModal.asaasPaymentId
+                      ? [{
+                          number: 1,
+                          value: Number(selectedOrderModal.asaasValue ?? selectedOrderModal.total ?? 0),
+                          dueDate: selectedOrderModal.asaasDueDate || '',
+                          confirmedDate: selectedOrderModal.asaasConfirmedDate || '',
+                          status: selectedOrderModal.asaasStatus || 'PENDING',
+                          statusLabel: selectedOrderModal.asaasStatusLabel || (isPaid ? 'Recebido' : 'Aguardando Pagamento'),
+                          isPaid,
+                          invoiceUrl: invoiceHref
+                        }]
+                      : [];
+                  const paidCount = installments.filter(p => p.isPaid || isPaid).length;
+
+                  const methodLabel =
+                    selectedOrderModal.paymentMethodLabel ||
+                    (selectedOrderModal.paymentMethod === 'pix'
+                      ? 'Pix'
+                      : selectedOrderModal.paymentMethod === 'credit_card'
+                        ? 'Cartão de Crédito'
+                        : selectedOrderModal.paymentMethod === 'debit_card'
+                          ? 'Cartão de Débito'
+                          : selectedOrderModal.paymentMethod === 'boleto'
+                            ? 'Boleto'
+                            : selectedOrderModal.paymentMethod === 'vr_va'
+                              ? 'VR ou VA'
+                              : selectedOrderModal.paymentMethod || '—');
+
+                  return (
+                    <div className="p-4 bg-white rounded-2xl border border-gray-200 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="font-serif font-bold text-sm text-gray-900 flex items-center gap-2">
+                          <CreditCard size={16} className="text-amber-800" />
+                          <span>Pagamento Online &amp; Parcelas</span>
+                        </h4>
+                        {selectedOrderModal.asaasEnvironment === 'sandbox' && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-amber-100 text-amber-900 border border-amber-200">
+                            Sandbox (Teste)
+                          </span>
+                        )}
+                      </div>
+
+                      {selectedOrderModal.asaasPaymentId && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={isSyncingAsaasOrder}
+                            onClick={() => handleSyncAsaasOrder(selectedOrderModal.id)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition-all cursor-pointer disabled:opacity-60"
+                          >
+                            <RefreshCw size={14} className={isSyncingAsaasOrder ? 'animate-spin' : ''} />
+                            <span>{isSyncingAsaasOrder ? 'Atualizando...' : 'Atualizar Status e Parcelas'}</span>
+                          </button>
+
+                          {invoiceHref && (
+                            <a
+                              href={invoiceHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white hover:bg-gray-50 text-gray-800 border border-gray-300 text-xs font-bold shadow-xs transition-all"
+                            >
+                              <ExternalLink size={14} />
+                              <span>Abrir Fatura / Comprovante</span>
+                            </a>
+                          )}
+                        </div>
+                      )}
+
+                      {isVrVa && (
+                        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 font-semibold leading-relaxed">
+                          Pagamento escolhido: <strong>VR ou VA</strong>. O valor integral de <strong>{currencySymbol} {formatBRLNumber(selectedOrderModal.total || 0)}</strong> será pago na entrega ou retirada (levar maquininha presencial).
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                        <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 space-y-0.5">
+                          <span className="text-[10px] font-extrabold uppercase text-gray-500 block">CPF / CNPJ</span>
+                          <span className="text-xs font-extrabold text-gray-900 break-all">
+                            {selectedOrderModal.customerCpfCnpj || '—'}
+                          </span>
+                        </div>
+                        <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 space-y-0.5">
+                          <span className="text-[10px] font-extrabold uppercase text-gray-500 block">Meio de Pagamento</span>
+                          <span className="text-xs font-extrabold text-gray-900">
+                            {methodLabel}
+                          </span>
+                        </div>
+                        <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 space-y-0.5">
+                          <span className="text-[10px] font-extrabold uppercase text-gray-500 block">Modalidade</span>
+                          <span className="text-xs font-extrabold text-gray-900">
+                            Integral (100%)
+                          </span>
+                        </div>
+                        <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 space-y-0.5">
+                          <span className="text-[10px] font-extrabold uppercase text-gray-500 block">Valor Pago Confirmado</span>
+                          <span className={cn('text-xs font-extrabold', isPaid ? 'text-emerald-700' : 'text-amber-700')}>
+                            {isPaid
+                              ? `${currencySymbol} ${formatBRLNumber(paidValue)} (100%)`
+                              : `${currencySymbol} 0,00 (Pendente)`}
+                          </span>
+                        </div>
+                      </div>
+
+                      {installments.length > 0 && (
+                        <div className="space-y-2">
+                          <span className="text-[10px] font-extrabold uppercase tracking-wider text-gray-500 block">
+                            Detalhamento das Parcelas ({paidCount}/{installments.length} pagas)
+                          </span>
+                          <div className="space-y-2">
+                            {installments.map((inst, idx) => {
+                              const instPaid = Boolean(inst.isPaid || isPaid);
+                              return (
+                                <div
+                                  key={idx}
+                                  className="p-3 rounded-xl bg-gray-50 border border-gray-200 flex flex-wrap items-center justify-between gap-2 text-xs"
+                                >
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="px-2 py-0.5 rounded-md bg-white border border-gray-200 font-extrabold text-gray-800">
+                                      {inst.number}ª parcela
+                                    </span>
+                                    {inst.dueDate && (
+                                      <span className="text-gray-600 font-semibold">
+                                        Venc.: <strong className="text-gray-900">{inst.dueDate}</strong>
+                                      </span>
+                                    )}
+                                    {inst.confirmedDate && (
+                                      <span className="text-emerald-700 font-semibold">
+                                        Conf.: <strong>{inst.confirmedDate}</strong>
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2.5">
+                                    <span
+                                      className={cn(
+                                        'px-2.5 py-0.5 rounded-full text-[10px] font-extrabold',
+                                        instPaid
+                                          ? 'bg-emerald-100 text-emerald-800'
+                                          : 'bg-amber-100 text-amber-900'
+                                      )}
+                                    >
+                                      {inst.statusLabel || (instPaid ? 'Recebido' : 'Aguardando')}
+                                    </span>
+                                    <span className="font-extrabold text-gray-900">
+                                      {currencySymbol} {formatBRLNumber(inst.value)}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Modal Footer Actions */}
@@ -11245,8 +11847,8 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
         const periodLabel = financeOrdersScope === 'all'
           ? 'Todos os pedidos do sistema'
           : (financeStartDate || financeEndDate)
-            ? `${financeStartDate ? formatISOToBR(financeStartDate) : 'Início'} até ${financeEndDate ? formatISOToBR(financeEndDate) : 'Hoje'}`
-            : 'Todos os períodos';
+            ? `${financeStartDate ? formatISOToBR(financeStartDate) : 'Início'} até ${financeEndDate ? formatISOToBR(financeEndDate) : 'Hoje'} (${financeDateMode === 'created' ? 'por data do pedido' : 'por data de entrega'})`
+            : `Todos os períodos (${financeDateMode === 'created' ? 'por data do pedido' : 'por data de entrega'})`;
 
         const normalizeText = (s: string) =>
           s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -11275,6 +11877,11 @@ TOTAL: ${currencySymbol} ${orderTotalStr}
         };
 
         const sortOrdersNewestFirst = (a: Order, b: Order) => {
+          if (financeDateMode === 'created') {
+            const cA = getCreatedAtDate(a.createdAt)?.getTime() || getOrderEffectiveDate(a)?.getTime() || 0;
+            const cB = getCreatedAtDate(b.createdAt)?.getTime() || getOrderEffectiveDate(b)?.getTime() || 0;
+            if (cB !== cA) return cB - cA;
+          }
           const dA = getOrderEffectiveDate(a)?.getTime() || 0;
           const dB = getOrderEffectiveDate(b)?.getTime() || 0;
           if (dB !== dA) return dB - dA;
